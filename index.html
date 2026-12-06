@@ -5102,7 +5102,7 @@ function renderPayables(){
         logActivity("Tirtirid bill (AP)", "", "direct");
         await saveDb();
         closeModal();
-        renderFinancialSummary();
+        refreshFinancialViews();
       });
     });
   });
@@ -5124,6 +5124,20 @@ function apVendorMemberFieldHtml(){
     <div class="frow"><label>${t("Ama dooro xubin (ikhtiyaari)","Or pick a member instead (optional)")}</label><input type="text" id="apMemberSearch" placeholder="${t('Qor magaca ama taleefanka xubinta...','Type a member name or phone...')}"></div>
     <div id="apMemberResults" class="tx-list" style="max-height:180px;"></div>
   `;
+}
+
+// Every Payable/Receivable/Give-Loan action below touches db.accounts'
+// balances (directly, or via a receivable's account/givenAccount), but only
+// ever re-rendered the Financials tab. If the admin was looking at the
+// Dashboard's "Salaam Bank balance" card or the Accounts tab when they
+// confirmed one of these, the number stayed stale on screen until they
+// switched tabs away and back — the saved data was already correct, the
+// view just never refreshed. This refreshes every view that shows an
+// account balance; cheap to call even when that view isn't on screen.
+function refreshFinancialViews(){
+  renderSummary();
+  renderFinancialSummary();
+  renderAccounts();
 }
 
 function openAddPayableModal(){
@@ -5185,7 +5199,7 @@ function renderAddPayableModal(){
     await saveDb();
     playEntrySound();
     closeModal();
-    renderFinancialSummary();
+    refreshFinancialViews();
   });
 }
 
@@ -5221,7 +5235,7 @@ function openPayBillModal(payId){
     playEntrySound();
     closeModal();
     showToast(t("Bill-ka waa la bixiyay, wuxuuna hadda ku jiraa Expenses","The bill was paid, and it's now listed under Expenses"));
-    renderFinancialSummary();
+    refreshFinancialViews();
   });
 }
 
@@ -5339,7 +5353,7 @@ function renderReceivables(){
         logActivity("Dib u celinta codsi (AR undo)", `${r.memberName}: ${money(r.amount)}`, "direct");
         await saveDb();
         closeModal();
-        renderFinancialSummary();
+        refreshFinancialViews();
       });
     });
   });
@@ -5362,7 +5376,7 @@ function renderReceivables(){
         logActivity("Tirtirid codsi (AR)", "", "direct");
         await saveDb();
         closeModal();
-        renderFinancialSummary();
+        refreshFinancialViews();
       });
     });
   });
@@ -5526,7 +5540,7 @@ function renderAddReceivableModal(){
     await saveDb();
     playEntrySound();
     closeModal();
-    renderFinancialSummary();
+    refreshFinancialViews();
   });
 }
 
@@ -5574,7 +5588,7 @@ function openReceiveModal(recId){
     playEntrySound();
     closeModal();
     showToast(t("Lacagta waa la aqbalay","Payment received"));
-    renderFinancialSummary();
+    refreshFinancialViews();
   });
 }
 
@@ -5737,7 +5751,7 @@ function renderGiveLoanModal(){
     playEntrySound();
     closeModal();
     showToast(t("Deynta waa la bixiyay","Loan recorded and paid out"));
-    renderFinancialSummary();
+    refreshFinancialViews();
   });
 }
 

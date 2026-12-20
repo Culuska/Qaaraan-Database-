@@ -124,3 +124,19 @@ CREATE TABLE IF NOT EXISTS app_settings (
   key TEXT PRIMARY KEY,
   value TEXT
 );
+
+-- Single-row version counter used for optimistic concurrency. Every save
+-- is a full delete-and-reinsert of every table above (see CLAUDE.md's
+-- known-gaps section) — with two browser tabs/devices open, whichever one
+-- saves LAST silently wins and erases the other's changes, even if its
+-- own data was older. api/data.js bumps this version atomically (inside
+-- the same transaction as the save, after locking the row with
+-- SELECT ... FOR UPDATE) and refuses to save when the frontend's
+-- expectedVersion doesn't match what's actually in the database, instead
+-- of blindly overwriting.
+CREATE TABLE IF NOT EXISTS app_version (
+  id INT PRIMARY KEY DEFAULT 1,
+  version INT NOT NULL DEFAULT 1,
+  updated_at TIMESTAMPTZ DEFAULT now()
+);
+INSERT INTO app_version (id, version) VALUES (1, 1) ON CONFLICT (id) DO NOTHING;

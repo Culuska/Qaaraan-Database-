@@ -859,6 +859,13 @@ async function attemptAction(type, payload, permKey, label){
   return {status:"pending"};
 }
 
+// The version api/data.js returned with the last db this tab loaded or
+// saved — sent back on every save as expectedVersion so the server can
+// detect (atomically, server-side) whether another tab/device saved in
+// between, instead of this tab blindly overwriting it. See saveDb() below
+// and the "multi-tab/device race" note in CLAUDE.md's known gaps.
+let dbVersion = null;
+
 // Returns true if the server was reached and returned usable data, false on
 // any network/auth/parse failure. Retries once after a short delay to ride
 // out a cold-start Neon connection before giving up.
@@ -868,7 +875,11 @@ async function fetchDb(){
       const res = await fetch('/api/data', { headers: {'X-Api-Secret': API_SECRET} });
       if(res.ok){
         const json = await res.json();
-        if(json && typeof json.value === "string"){ db = JSON.parse(json.value); return true; }
+        if(json && typeof json.value === "string"){
+          db = JSON.parse(json.value);
+          dbVersion = typeof json.version === "number" ? json.version : null;
+          return true;
+        }
       }
     }catch(e){ /* fall through to retry/failure */ }
     if(attempt===0) await new Promise(r=>setTimeout(r, 1500));
@@ -1099,7 +1110,14 @@ async function loadDb(){
   deleteExternalCasesAccount2026();
   dedupeAccrualDues2026();
   syncAccruals();
-  await saveDb();
+  // Unlike every other saveDb() call (a real user action that should stop
+  // and tell them to retry on conflict/failure), this one just persists
+  // self-healing migrations — if it fails or loses a version-conflict race
+  // against another tab's save, there's nothing to warn about and nothing
+  // to redo: they're idempotent and simply reapply next load. Swallow
+  // instead of letting it reject this function and block the whole app
+  // from ever finishing startup.
+  try{ await saveDb(); }catch(e){ /* harmless — migrations self-heal on next load */ }
   return true;
 }
 
@@ -1774,10 +1792,27 @@ async function saveDb(){
     const res = await fetch('/api/data', {
       method: 'POST',
       headers: {'Content-Type': 'application/json', 'X-Api-Secret': API_SECRET},
-      body: JSON.stringify({value: JSON.stringify(db)})
+      body: JSON.stringify({value: JSON.stringify(db), expectedVersion: dbVersion})
     });
+    if(res.status === 409){
+      // Another tab/device saved since this tab last synced (the
+      // documented multi-tab race in CLAUDE.md) — the server checked this
+      // atomically and refused to let us overwrite it. Throwing instead of
+      // continuing means every "await saveDb(); closeModal(); showToast
+      // success; ..." caller stops right here instead of claiming the
+      // action succeeded when it didn't — better to make the admin redo
+      // this one action than to silently erase whatever the other
+      // tab/device just saved.
+      showToast(t("Qof kale ayaa wax beddelay — fadlan bogga dib u soo rar (refresh) oo falkaagii mar kale samee","Someone else saved changes — please reload the page and redo your last action"));
+      throw new Error("save-conflict");
+    }
     if(!res.ok) throw new Error('save failed');
-  }catch(e){ showToast(t("Khalad: lama kaydin karo (storage error)","Error: could not save (storage error)")); }
+    const json = await res.json().catch(()=>({}));
+    if(typeof json.version === "number") dbVersion = json.version;
+  }catch(e){
+    if(e.message !== "save-conflict") showToast(t("Khalad: lama kaydin karo (storage error)","Error: could not save (storage error)"));
+    throw e;
+  }
 }
 
 // Best-effort admin email notification via /api/notify (Resend). Silently

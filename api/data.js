@@ -134,6 +134,14 @@ async function ensureSchema(client) {
     key TEXT PRIMARY KEY,
     value TEXT
   )`);
+  // Single-row version counter for optimistic concurrency — see the save()
+  // conflict check below and schema.sql for why this exists.
+  await client.query(`CREATE TABLE IF NOT EXISTS app_version (
+    id INT PRIMARY KEY DEFAULT 1,
+    version INT NOT NULL DEFAULT 1,
+    updated_at TIMESTAMPTZ DEFAULT now()
+  )`);
+  await client.query(`INSERT INTO app_version (id, version) VALUES (1, 1) ON CONFLICT (id) DO NOTHING`);
 }
 
 async function loadState(client) {
@@ -247,9 +255,25 @@ async function batchInsert(client, table, columns, rows, conflictKey = 'id', chu
   }
 }
 
-async function saveState(client, state) {
+// expectedVersion is the version this client last saw. Returns
+// {conflict: true, version} without writing anything if another save won
+// the race in between — SELECT ... FOR UPDATE locks the version row for
+// the whole transaction, so a second, concurrent call to this same
+// function blocks until the first one commits (or rolls back) and then
+// sees its bumped version, instead of a plain "check, then write" that two
+// simultaneous requests could both pass. expectedVersion === null skips
+// the check entirely (used only as a fallback for an old cached frontend
+// that predates this check and never sends one).
+async function saveState(client, state, expectedVersion) {
   await client.query('BEGIN');
   try {
+    const versionRow = await client.query('SELECT version FROM app_version WHERE id = 1 FOR UPDATE');
+    const currentVersion = versionRow.rows[0] ? versionRow.rows[0].version : 1;
+    if (expectedVersion !== null && expectedVersion !== currentVersion) {
+      await client.query('ROLLBACK');
+      return { conflict: true, version: currentVersion };
+    }
+
     await client.query('DELETE FROM transactions');
     await client.query('DELETE FROM members');
     await client.query('DELETE FROM disbursements');
@@ -328,7 +352,10 @@ async function saveState(client, state) {
       Object.entries(state.settings || {}).map(([key, value]) => [key, String(value)]),
       'key'
     );
+    const newVersion = currentVersion + 1;
+    await client.query('UPDATE app_version SET version = $1, updated_at = now() WHERE id = 1', [newVersion]);
     await client.query('COMMIT');
+    return { conflict: false, version: newVersion };
   } catch (e) {
     await client.query('ROLLBACK');
     throw e;
@@ -362,7 +389,9 @@ export default async function handler(req, res) {
 
     if (req.method === 'GET') {
       const state = await loadState(client);
-      res.status(200).json({ value: JSON.stringify(state) });
+      const versionRes = await client.query('SELECT version FROM app_version WHERE id = 1');
+      const version = versionRes.rows[0] ? versionRes.rows[0].version : 1;
+      res.status(200).json({ value: JSON.stringify(state), version });
       return;
     }
 
@@ -374,8 +403,13 @@ export default async function handler(req, res) {
         return;
       }
       const state = JSON.parse(body.value);
-      await saveState(client, state);
-      res.status(200).json({ ok: true });
+      const expectedVersion = typeof body.expectedVersion === 'number' ? body.expectedVersion : null;
+      const result = await saveState(client, state, expectedVersion);
+      if (result.conflict) {
+        res.status(409).json({ error: 'conflict', version: result.version });
+        return;
+      }
+      res.status(200).json({ ok: true, version: result.version });
       return;
     }
 

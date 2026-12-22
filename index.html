@@ -4702,7 +4702,7 @@ function renderAcctBalanceDetail(){
         <td>${r.date}</td><td>${r.desc}</td>
         <td class="amt" style="color:${r.effect<0?'var(--danger-ink)':'var(--accent-ink)'}">${money(r.effect)}</td>
         <td class="amt">${money(r.running)}</td>
-        ${canEdit?`<td class="no-print"><button class="edit ab-ledger-edit" data-source="${r.source||''}" data-memberid="${r.memberId||''}" data-txid="${r.txId||''}" data-disbid="${r.disbId||''}" data-recid="${r.recId||''}" data-paymentid="${r.paymentId||''}" style="font-size:11px;">${t('Wax ka beddel','Edit')}</button></td>`:''}
+        ${canEdit?`<td class="no-print"><button class="edit ab-ledger-edit" data-source="${r.source||''}" data-memberid="${r.memberId||''}" data-txid="${r.txId||''}" data-disbid="${r.disbId||''}" data-recid="${r.recId||''}" data-paymentid="${r.paymentId||''}" style="font-size:11px;">${t('Wax ka beddel','Edit')}</button>${r.source==="receivable-payment"?` <button class="del ab-ledger-undo" data-recid="${r.recId||''}" data-paymentid="${r.paymentId||''}" style="font-size:11px;">${t('Dib u celi','Undo')}</button>`:''}</td>`:''}
       </tr>`).join("") : `<tr><td colspan="${canEdit?5:4}" style="text-align:center;color:var(--ink-2);">${t("Wax dhaqdhaqaaq ah lama helin","No transactions found")}</td></tr>`}
     </table>
     <div class="actions no-print" style="margin-top:16px;">
@@ -4731,6 +4731,14 @@ function renderAcctBalanceDetail(){
         const p = r && receivablePayments(r).find(x=>x.id===paymentid);
         if(r && p) openEditReceivablePaymentModal(r, p, onDone);
       }
+    });
+  });
+  document.querySelectorAll(".ab-ledger-undo").forEach(btn=>{
+    btn.addEventListener("click", ()=>{
+      const r = db.receivables.find(x=>x.id===btn.dataset.recid);
+      const p = r && receivablePayments(r).find(x=>x.id===btn.dataset.paymentid);
+      if(!r || !p) return;
+      confirmUndoReceivablePayment(r, p, ()=>{ renderAcctBalanceModal(); refreshFinancialViews(); });
     });
   });
 }
@@ -5485,6 +5493,27 @@ function openPayBillModal(payId){
 // never a payout) on them.
 let receivablesExpanded = {};
 
+function confirmUndoReceivablePayment(r, p, onDone){
+  const payments = materializeReceivablePayments(r);
+  openModal(`
+    <h3>${t("Ma hubtaa","Are you sure")}?</h3>
+    <p class="muted">${t("Ma hubtaa inaad dib u celiso lacag-bixintan","Are you sure you want to undo this payment")}: ${r.memberName} — ${money(p.amount)} (${p.date})? ${t("Tani waxay ka saaraysaa lacagta account-ka, waxayna ku darayaan hadhaaga deynta.","This removes the amount from the account and adds it back to what's still owed on this loan.")}</p>
+    <div class="actions">
+      <button id="mCancel">${t("Maya","No")}</button>
+      <button class="ghost-danger" id="mConfirm">${t("Haa, dib u celi","Yes, undo")}</button>
+    </div>
+  `);
+  document.getElementById("mCancel").addEventListener("click", closeModal);
+  document.getElementById("mConfirm").addEventListener("click", async ()=>{
+    r.payments = payments.filter(x=>x.id!==p.id);
+    r.status = "unpaid"; r.paidDate = null; r.account = null;
+    logActivity("Dib u celinta lacag-bixin (AR undo)", `${r.memberName}: ${money(p.amount)} (${p.date})`, "direct");
+    await saveDb();
+    closeModal();
+    if(onDone) onDone();
+  });
+}
+
 function renderReceivables(){
   const canManage = hasPerm("collectPayment");
   document.getElementById("btnAddReceivable").style.display = canManage ? "" : "none";
@@ -5587,26 +5616,9 @@ function renderReceivables(){
       e.stopPropagation();
       const r = db.receivables.find(x=>x.id===btn.dataset.recid);
       if(!r) return;
-      const payments = materializeReceivablePayments(r);
-      const p = payments.find(x=>x.id===btn.dataset.paymentid);
+      const p = receivablePayments(r).find(x=>x.id===btn.dataset.paymentid);
       if(!p) return;
-      openModal(`
-        <h3>${t("Ma hubtaa","Are you sure")}?</h3>
-        <p class="muted">${t("Ma hubtaa inaad dib u celiso lacag-bixintan","Are you sure you want to undo this payment")}: ${r.memberName} — ${money(p.amount)} (${p.date})? ${t("Tani waxay ka saaraysaa lacagta account-ka, waxayna ku darayaan hadhaaga deynta.","This removes the amount from the account and adds it back to what's still owed on this loan.")}</p>
-        <div class="actions">
-          <button id="mCancel">${t("Maya","No")}</button>
-          <button class="ghost-danger" id="mConfirm">${t("Haa, dib u celi","Yes, undo")}</button>
-        </div>
-      `);
-      document.getElementById("mCancel").addEventListener("click", closeModal);
-      document.getElementById("mConfirm").addEventListener("click", async ()=>{
-        r.payments = payments.filter(x=>x.id!==p.id);
-        r.status = "unpaid"; r.paidDate = null; r.account = null;
-        logActivity("Dib u celinta lacag-bixin (AR undo)", `${r.memberName}: ${money(p.amount)} (${p.date})`, "direct");
-        await saveDb();
-        closeModal();
-        refreshFinancialViews();
-      });
+      confirmUndoReceivablePayment(r, p, refreshFinancialViews);
     });
   });
   list.querySelectorAll("[data-act='del']").forEach(btn=>{

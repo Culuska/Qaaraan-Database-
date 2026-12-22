@@ -80,9 +80,16 @@ CREATE TABLE IF NOT EXISTS receivables (
   created_date TEXT,
   paid_date TEXT,
   account TEXT,
-  given_account TEXT
+  given_account TEXT,
+  payments JSONB DEFAULT '[]'
 );
 ALTER TABLE receivables ADD COLUMN IF NOT EXISTS given_account TEXT;
+-- Partial-payment history: [{id, date, amount, account}, ...]. A loan/
+-- charge used to be all-or-nothing (status flips straight from unpaid to
+-- paid for the full amount); this lets it be paid back in installments,
+-- each one a real deposit into a real account, same as QuickBooks applying
+-- a payment against an invoice's balance.
+ALTER TABLE receivables ADD COLUMN IF NOT EXISTS payments JSONB DEFAULT '[]';
 
 -- A member's requested amount that the fund owes them (payable) is
 -- separate from what they might owe the fund beyond their regular

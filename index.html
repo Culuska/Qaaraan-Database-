@@ -5324,7 +5324,7 @@ function renderPayables(){
       document.getElementById("mCancel").addEventListener("click", closeModal);
       document.getElementById("mConfirm").addEventListener("click", async ()=>{
         db.payables = db.payables.filter(x=>x.id!==p.id);
-        logActivity("Tirtirid bill (AP)", "", "direct");
+        logActivity("Tirtirid bill (AP)", `${p.vendor}: ${money(p.amount)}${p.description?(' — '+p.description):''} (${p.createdDate||p.dueDate||''})`, "direct");
         await saveDb();
         closeModal();
         refreshFinancialViews();
@@ -5626,7 +5626,7 @@ function renderReceivables(){
       document.getElementById("mCancel").addEventListener("click", closeModal);
       document.getElementById("mConfirm").addEventListener("click", async ()=>{
         db.receivables = db.receivables.filter(x=>x.id!==r.id);
-        logActivity("Tirtirid codsi (AR)", "", "direct");
+        logActivity("Tirtirid codsi (AR)", `${r.memberName}: ${money(r.amount)}${r.description?(' — '+r.description):''} (${r.createdDate||''})${paidSoFar>0?` — ${t('horey loo bixiyay','already paid')}: ${money(paidSoFar)}`:''}`, "direct");
         await saveDb();
         closeModal();
         refreshFinancialViews();

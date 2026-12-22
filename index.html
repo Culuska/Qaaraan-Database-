@@ -347,6 +347,18 @@
   /* Balance Sheet on-screen preview — print-style light layout, matching
      the QuickBooks report look, shown before choosing PDF/Excel. */
   .modal.bs-modal{max-width:560px;}
+  /* Printing a modal (e.g. "Print" on Account Balance Details): hide
+     everything else on the page so only the modal's own content ends up
+     on paper, not the sidebar/dashboard behind the overlay. .no-print
+     additionally drops filter controls and action buttons that make no
+     sense on a printout. */
+  @media print{
+    body *{visibility:hidden;}
+    .overlay, .overlay .modal, .overlay .modal *{visibility:visible;}
+    .overlay{position:absolute;inset:0;background:none;display:block;padding:0;}
+    .overlay .modal{position:absolute;top:0;left:0;width:100%;max-width:none;box-shadow:none;border-radius:0;max-height:none;overflow:visible;}
+    .no-print{display:none !important;}
+  }
   .modal.pdf-preview-modal{max-width:760px;width:94vw;}
   .modal.pdf-preview-modal iframe{display:block;width:100%;height:65vh;border:1px solid var(--line-strong);border-radius:8px;}
   .bs-title{text-align:center;margin-bottom:16px;}
@@ -4060,6 +4072,87 @@ function renderDisbursements(){
   updateDisbFormVisibility();
 }
 
+// Mirrors openEditTransactionModal's scope and shape (date/amount/note-type
+// fields only — no typed-confirmation step, since this corrects a mistake
+// rather than deleting a record) but for a disbursement, which never had
+// an edit path at all before (only delete). Lets a wrong category/account/
+// amount spotted in an account's ledger be fixed in place instead of
+// deleting and re-entering it.
+function openEditDisbursementModal(d, onDone){
+  openModal(`
+    <h3>${t("Wax ka beddel kharash","Edit expense")}</h3>
+    <div class="frow"><label>${t("Taariikhda","Date")}</label><input type="date" id="edDate" value="${d.date}"></div>
+    <div class="frow"><label>${t("Lacagta","Amount")}</label><input type="number" step="0.01" min="0.01" id="edAmount" value="${d.amount}"></div>
+    <div class="frow"><label>${t("Qaybta (Category)","Category")}</label><select id="edCategory">${jeCategoryOptionsHtml(d.category)}</select></div>
+    <div class="frow"><label>${t("Account laga bixiyay","Account paid from")}</label><select id="edAccount">${jeAccountOptionsHtml(d.account)}</select></div>
+    <div class="frow"><label>${t("Qofka/Wixii loo bixiyay","Recipient")}</label><input type="text" id="edRecipient" value="${(d.recipient||'').replace(/"/g,'&quot;')}"></div>
+    <div class="frow"><label>${t("Faahfaahin","Memo")}</label><input type="text" id="edMemo" value="${(d.memo||'').replace(/"/g,'&quot;')}"></div>
+    <div class="actions">
+      <button id="mCancel">${t("Maya","Cancel")}</button>
+      <button class="primary" id="mSave">${t("Kaydi","Save")}</button>
+    </div>
+  `);
+  document.getElementById("mCancel").addEventListener("click", closeModal);
+  document.getElementById("mSave").addEventListener("click", async ()=>{
+    const date = document.getElementById("edDate").value;
+    const amount = parseFloat(document.getElementById("edAmount").value);
+    if(!date || !amount || amount<=0){ showToast(t("Fadlan buuxi dhammaan xogta si sax ah","Please fill in valid values")); return; }
+    const before = `${d.category} ${money(d.amount)} (${d.date})`;
+    d.date = date; d.amount = amount;
+    d.category = document.getElementById("edCategory").value;
+    d.account = document.getElementById("edAccount").value;
+    d.recipient = document.getElementById("edRecipient").value.trim();
+    d.memo = document.getElementById("edMemo").value.trim();
+    logActivity("Wax ka beddel kharash", `${before} → ${d.category} ${money(d.amount)} (${d.date})`, "direct");
+    await saveDb();
+    closeModal();
+    showToast(t("Waa la kaydiyay","Saved"));
+    if(onDone) onDone(); else refreshFinancialViews();
+  });
+}
+
+// Same scope as the two edit modals above, for a Give-Loan/Charge-Member
+// receivable entry — lets a wrong amount, date, description, or the
+// account the cash actually moved to/from be fixed without deleting and
+// re-entering the whole loan. Doesn't change status/paidDate — use the
+// existing Receive/Undo actions in Accounts Receivable for that.
+function openEditReceivableEntryModal(r, onDone){
+  const accField = r.givenAccount
+    ? `<div class="frow"><label>${t("Account laga bixiyay (deyn)","Account paid from (loan given)")}</label><select id="erGivenAccount">${jeAccountOptionsHtml(r.givenAccount)}</select></div>`
+    : (r.status==="paid" ? `<div class="frow"><label>${t("Account loo dhigay","Account deposited into")}</label><select id="erAccount">${jeAccountOptionsHtml(r.account)}</select></div>` : "");
+  openModal(`
+    <h3>${t("Wax ka beddel codsi/deyn (AR)","Edit loan/charge entry")}</h3>
+    <p class="muted">${r.memberName}</p>
+    <div class="frow"><label>${t("Taariikhda","Date")}</label><input type="date" id="erDate" value="${r.createdDate||''}"></div>
+    <div class="frow"><label>${t("Lacagta","Amount")}</label><input type="number" step="0.01" min="0.01" id="erAmount" value="${r.amount}"></div>
+    <div class="frow"><label>${t("Faahfaahin","Description")}</label><input type="text" id="erDesc" value="${(r.description||'').replace(/"/g,'&quot;')}"></div>
+    ${accField}
+    <div class="actions">
+      <button id="mCancel">${t("Maya","Cancel")}</button>
+      <button class="primary" id="mSave">${t("Kaydi","Save")}</button>
+    </div>
+  `);
+  document.getElementById("mCancel").addEventListener("click", closeModal);
+  document.getElementById("mSave").addEventListener("click", async ()=>{
+    const date = document.getElementById("erDate").value;
+    const amount = parseFloat(document.getElementById("erAmount").value);
+    if(!amount || amount<=0){ showToast(t("Fadlan buuxi dhammaan xogta si sax ah","Please fill in valid values")); return; }
+    const before = `${money(r.amount)} (${r.createdDate})`;
+    r.createdDate = date;
+    r.amount = amount;
+    r.description = document.getElementById("erDesc").value.trim();
+    const givenSel = document.getElementById("erGivenAccount");
+    const accSel = document.getElementById("erAccount");
+    if(givenSel) r.givenAccount = givenSel.value;
+    if(accSel) r.account = accSel.value;
+    logActivity("Wax ka beddel codsi/deyn (AR)", `${r.memberName}: ${before} → ${money(r.amount)} (${r.createdDate})`, "direct");
+    await saveDb();
+    closeModal();
+    showToast(t("Waa la kaydiyay","Saved"));
+    if(onDone) onDone(); else refreshFinancialViews();
+  });
+}
+
 function renderPending(){
   const list = document.getElementById("pendingList");
   const pending = db.pendingActions.filter(p=>p.status==="pending").sort((a,b)=>b.requestedAt.localeCompare(a.requestedAt));
@@ -4378,22 +4471,22 @@ function accountLedgerFor(accId){
   for(const m of db.members){
     for(const tx of m.transactions){
       if(tx.type==="payment" && tx.account===accId){
-        rows.push({date:tx.date, desc:`${t("Lacag-bixin","Payment")}: ${m.name}${tx.note?(' — '+tx.note):''}`, effect:tx.amount});
+        rows.push({date:tx.date, desc:`${t("Lacag-bixin","Payment")}: ${m.name}${tx.note?(' — '+tx.note):''}`, effect:tx.amount, source:"payment", memberId:m.id, txId:tx.id});
       }
     }
   }
   for(const d of db.disbursements){
     if(d.account===accId){
       const label = d.recipient || d.memo || "";
-      rows.push({date:d.date, desc:`${t("Kharash","Expense")}: ${d.category}${label?(' — '+label):''}`, effect:-d.amount});
+      rows.push({date:d.date, desc:`${t("Kharash","Expense")}: ${d.category}${label?(' — '+label):''}`, effect:-d.amount, source:"disbursement", disbId:d.id});
     }
   }
   for(const r of db.receivables){
     if(r.status==="paid" && r.account===accId){
-      rows.push({date:r.paidDate||r.createdDate, desc:`${t("Codsi la aqbalay (AR)","Receivable received")}: ${r.memberName}${r.description?(' — '+r.description):''}`, effect:r.amount});
+      rows.push({date:r.paidDate||r.createdDate, desc:`${t("Codsi la aqbalay (AR)","Receivable received")}: ${r.memberName}${r.description?(' — '+r.description):''}`, effect:r.amount, source:"receivable", recId:r.id});
     }
     if(r.givenAccount===accId){
-      rows.push({date:r.createdDate, desc:`${t("Deyn la bixiyay (AR)","Loan given")}: ${r.memberName}${r.description?(' — '+r.description):''}`, effect:-r.amount});
+      rows.push({date:r.createdDate, desc:`${t("Deyn la bixiyay (AR)","Loan given")}: ${r.memberName}${r.description?(' — '+r.description):''}`, effect:-r.amount, source:"receivable", recId:r.id});
     }
   }
   rows.sort((a,b)=>a.date.localeCompare(b.date));
@@ -4493,6 +4586,7 @@ function renderAcctBalanceList(){
 // state shape (acctBalModalState.from/to), just a different data source.
 function wireAcctBalanceDetailControls(){
   document.getElementById("mCancel").addEventListener("click", closeModal);
+  document.getElementById("abPrint").addEventListener("click", ()=>window.print());
   document.getElementById("abBack").addEventListener("click", ()=>{
     // Reached from the Balance Sheet (clicking Salaam Bank etc.) instead of
     // the Account Balance Details list — go back to where we came from.
@@ -4523,27 +4617,51 @@ function renderAcctBalanceDetail(){
   const {from, to} = acctBalModalState;
   const ledger = accountLedgerFor(acc.id);
   const filtered = ledger.filter(r=>(!from || r.date>=from) && (!to || r.date<=to));
+  const canEdit = hasPerm("delete");
   openModal(`
     <div class="bs-title">
       <div class="co">HALANE INSURANCE</div>
       <div class="doc">${acc.name}</div>
       <div class="asof">${t("Balance hadda","Current balance")}: ${money(accountBalance(acc))}</div>
     </div>
-    <div style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-bottom:12px;">
+    <div style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-bottom:12px;" class="no-print">
       <label style="font-size:12px;color:var(--ink-2);">${t("Laga bilaabo","From")}<br><input type="date" id="abFrom" value="${from||''}"></label>
       <label style="font-size:12px;color:var(--ink-2);">${t("Ilaa","To")}<br><input type="date" id="abTo" value="${to||''}"></label>
       <button id="abClearFilter">${t("Nadiifi","Clear")}</button>
     </div>
     <table class="bs-table">
-      <tr class="bs-section"><td>${t("Taariikh","Date")}</td><td>${t("Faahfaahin","Description")}</td><td class="amt">${t("Qadarka","Amount")}</td><td class="amt">${t("Balance","Balance")}</td></tr>
-      ${filtered.length ? filtered.map(r=>`<tr><td>${r.date}</td><td>${r.desc}</td><td class="amt" style="color:${r.effect<0?'var(--danger-ink)':'var(--accent-ink)'}">${money(r.effect)}</td><td class="amt">${money(r.running)}</td></tr>`).join("") : `<tr><td colspan="4" style="text-align:center;color:var(--ink-2);">${t("Wax dhaqdhaqaaq ah lama helin","No transactions found")}</td></tr>`}
+      <tr class="bs-section"><td>${t("Taariikh","Date")}</td><td>${t("Faahfaahin","Description")}</td><td class="amt">${t("Qadarka","Amount")}</td><td class="amt">${t("Balance","Balance")}</td>${canEdit?'<td class="no-print"></td>':''}</tr>
+      ${filtered.length ? filtered.map(r=>`<tr>
+        <td>${r.date}</td><td>${r.desc}</td>
+        <td class="amt" style="color:${r.effect<0?'var(--danger-ink)':'var(--accent-ink)'}">${money(r.effect)}</td>
+        <td class="amt">${money(r.running)}</td>
+        ${canEdit?`<td class="no-print"><button class="edit ab-ledger-edit" data-source="${r.source||''}" data-memberid="${r.memberId||''}" data-txid="${r.txId||''}" data-disbid="${r.disbId||''}" data-recid="${r.recId||''}" style="font-size:11px;">${t('Wax ka beddel','Edit')}</button></td>`:''}
+      </tr>`).join("") : `<tr><td colspan="${canEdit?5:4}" style="text-align:center;color:var(--ink-2);">${t("Wax dhaqdhaqaaq ah lama helin","No transactions found")}</td></tr>`}
     </table>
-    <div class="actions" style="margin-top:16px;">
+    <div class="actions no-print" style="margin-top:16px;">
       <button id="abBack">${t("Dib u noqo","Back")}</button>
       <button id="mCancel">${t("Xir","Close")}</button>
+      <button id="abPrint"><i class="ti ti-printer"></i> ${t("Print","Print")}</button>
     </div>
   `, "bs-modal");
   wireAcctBalanceDetailControls();
+  document.querySelectorAll(".ab-ledger-edit").forEach(btn=>{
+    btn.addEventListener("click", ()=>{
+      const { source, memberid, txid, disbid, recid } = btn.dataset;
+      const onDone = ()=>{ renderAcctBalanceModal(); refreshFinancialViews(); };
+      if(source==="payment"){
+        const m = db.members.find(x=>x.id===memberid);
+        const tx = m && m.transactions.find(x=>x.id===txid);
+        if(m && tx) openEditTransactionModal(m, tx, onDone);
+      } else if(source==="disbursement"){
+        const d = db.disbursements.find(x=>x.id===disbid);
+        if(d) openEditDisbursementModal(d, onDone);
+      } else if(source==="receivable"){
+        const r = db.receivables.find(x=>x.id===recid);
+        if(r) openEditReceivableEntryModal(r, onDone);
+      }
+    });
+  });
 }
 
 function renderExpenseCategoryDetail(){
@@ -4558,7 +4676,7 @@ function renderExpenseCategoryDetail(){
       <div class="doc">${category}</div>
       <div class="asof">${t("Wadarta la bixiyay","Total spent")}: ${money(total)}</div>
     </div>
-    <div style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-bottom:12px;">
+    <div style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-bottom:12px;" class="no-print">
       <label style="font-size:12px;color:var(--ink-2);">${t("Laga bilaabo","From")}<br><input type="date" id="abFrom" value="${from||''}"></label>
       <label style="font-size:12px;color:var(--ink-2);">${t("Ilaa","To")}<br><input type="date" id="abTo" value="${to||''}"></label>
       <button id="abClearFilter">${t("Nadiifi","Clear")}</button>
@@ -4567,9 +4685,10 @@ function renderExpenseCategoryDetail(){
       <tr class="bs-section"><td>${t("Taariikh","Date")}</td><td>${t("Faahfaahin","Description")}</td><td class="amt">${t("Qadarka","Amount")}</td><td class="amt">${t("Wadarta socota","Running total")}</td></tr>
       ${filtered.length ? filtered.map(r=>`<tr><td>${r.date}</td><td>${r.desc}</td><td class="amt" style="color:var(--danger-ink);">${money(r.amount)}</td><td class="amt">${money(r.running)}</td></tr>`).join("") : `<tr><td colspan="4" style="text-align:center;color:var(--ink-2);">${t("Wax dhaqdhaqaaq ah lama helin","No transactions found")}</td></tr>`}
     </table>
-    <div class="actions" style="margin-top:16px;">
+    <div class="actions no-print" style="margin-top:16px;">
       <button id="abBack">${t("Dib u noqo","Back")}</button>
       <button id="mCancel">${t("Xir","Close")}</button>
+      <button id="abPrint"><i class="ti ti-printer"></i> ${t("Print","Print")}</button>
     </div>
   `, "bs-modal");
   wireAcctBalanceDetailControls();

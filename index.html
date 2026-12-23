@@ -4678,6 +4678,75 @@ function wireAcctBalanceDetailControls(){
   });
 }
 
+// Bulk-delete every transaction shown in a date-filtered account ledger
+// view, in one go — for cleaning up a stretch of test/wrong data before
+// re-entering it correctly, instead of clicking each row's own delete
+// one at a time. Only ever offered when both From and To are set (never
+// on an unbounded "everything" list), and only acts on rows the admin
+// can already see filtered on screen. Two-step confirm: a listed count
+// and total, then a typed "TIRTIR <n>" exactly matching that count, same
+// spirit as the member-delete typed-serial step but sized to a batch
+// rather than one record.
+function confirmBulkDeleteLedgerRange(acc, from, to, rows){
+  const total = rows.reduce((s,r)=>s+r.effect,0);
+  const showStep1 = ()=>{
+    openModal(`
+      <h3>${t("Ma hubtaa","Are you sure")}?</h3>
+      <p class="muted">${t("Waxaad ku saabsan tahay inaad tirtirto","You're about to delete")} <b>${rows.length}</b> ${t("dhaqdhaqaaq","transactions")} — ${acc.name}, ${from} → ${to}. ${t("Isbedelka wadarta ah","Total change")}: ${money(total)}.</p>
+      <p class="muted" style="color:var(--danger-ink);">${t("Falkan lama soo celin karo. Waxay saamayn kartaa xubno iyo deymo kale (lacag-bixin, kharash, deyn, lacag-bixin deyn).","This cannot be undone. It may affect other members' records too (payments, expenses, loans given, loan repayments).")}</p>
+      <div class="actions">
+        <button id="mNo">${t("Maya","No")}</button>
+        <button class="ghost-danger" id="mYes">${t("Haa, sii wad","Yes, continue")}</button>
+      </div>
+    `);
+    document.getElementById("mNo").addEventListener("click", closeModal);
+    document.getElementById("mYes").addEventListener("click", showStep2);
+  };
+  const confirmWord = `TIRTIR ${rows.length}`;
+  const showStep2 = ()=>{
+    openModal(`
+      <h3>${t("Xaqiijinta u dambeysa","Final confirmation")}</h3>
+      <p class="muted">${t("Si aad u xaqiijiso, qor","To confirm, type")} <b>${confirmWord}</b></p>
+      <div class="frow"><input type="text" id="bulkDelInput" placeholder="${confirmWord}"></div>
+      <div class="actions">
+        <button id="mNo2">${t("Maya","No")}</button>
+        <button class="ghost-danger" id="mYes2">${t("Haa, tirtir dhammaan","Yes, delete all")}</button>
+      </div>
+    `);
+    document.getElementById("mNo2").addEventListener("click", closeModal);
+    document.getElementById("mYes2").addEventListener("click", async ()=>{
+      const val = document.getElementById("bulkDelInput").value.trim();
+      if(val !== confirmWord){
+        showToast(t("Qoraalka ma sax ahan","Text didn't match — nothing was deleted"));
+        return;
+      }
+      for(const r of rows){
+        if(r.source==="payment"){
+          const m = db.members.find(x=>x.id===r.memberId);
+          if(m) m.transactions = m.transactions.filter(x=>x.id!==r.txId);
+        } else if(r.source==="disbursement"){
+          db.disbursements = db.disbursements.filter(x=>x.id!==r.disbId);
+        } else if(r.source==="receivable-given"){
+          db.receivables = db.receivables.filter(x=>x.id!==r.recId);
+        } else if(r.source==="receivable-payment"){
+          const rec = db.receivables.find(x=>x.id===r.recId);
+          if(rec){
+            rec.payments = materializeReceivablePayments(rec).filter(x=>x.id!==r.paymentId);
+            rec.status = "unpaid"; rec.paidDate = null; rec.account = null;
+          }
+        }
+      }
+      logActivity("Tirtirid kooxeed (bulk delete)", `${acc.name}: ${rows.length} ${t("dhaqdhaqaaq","transactions")} (${from} → ${to}), ${t("wadarta","total")} ${money(total)}`, "direct");
+      await saveDb();
+      closeModal();
+      showToast(t("Waa la tirtiray","Deleted"));
+      renderAcctBalanceModal();
+      refreshFinancialViews();
+    });
+  };
+  showStep1();
+}
+
 function renderAcctBalanceDetail(){
   const acc = db.accounts.find(a=>a.id===acctBalModalState.accountId);
   if(!acc){ acctBalModalState = {view:"list"}; renderAcctBalanceList(); return; }
@@ -4695,6 +4764,7 @@ function renderAcctBalanceDetail(){
       <label style="font-size:12px;color:var(--ink-2);">${t("Laga bilaabo","From")}<br><input type="date" id="abFrom" value="${from||''}"></label>
       <label style="font-size:12px;color:var(--ink-2);">${t("Ilaa","To")}<br><input type="date" id="abTo" value="${to||''}"></label>
       <button id="abClearFilter">${t("Nadiifi","Clear")}</button>
+      ${(canEdit && from && to && filtered.length) ? `<button class="ghost-danger" id="abBulkDelete">${t("Tirtir dhammaan","Delete all")} (${filtered.length})</button>` : ''}
     </div>
     <table class="bs-table">
       <tr class="bs-section"><td>${t("Taariikh","Date")}</td><td>${t("Faahfaahin","Description")}</td><td class="amt">${t("Qadarka","Amount")}</td><td class="amt">${t("Balance","Balance")}</td>${canEdit?'<td class="no-print"></td>':''}</tr>
@@ -4712,6 +4782,8 @@ function renderAcctBalanceDetail(){
     </div>
   `, "bs-modal");
   wireAcctBalanceDetailControls();
+  const bulkDelBtn = document.getElementById("abBulkDelete");
+  if(bulkDelBtn) bulkDelBtn.addEventListener("click", ()=>confirmBulkDeleteLedgerRange(acc, from, to, filtered));
   document.querySelectorAll(".ab-ledger-edit").forEach(btn=>{
     btn.addEventListener("click", ()=>{
       const { source, memberid, txid, disbid, recid, paymentid } = btn.dataset;

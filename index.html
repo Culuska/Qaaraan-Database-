@@ -3954,6 +3954,48 @@ function exportCategoryPdf(){
   previewAndSavePdf(doc, `kharash_${disbCatFilter}.pdf`);
 }
 
+// Entry-menu shortcut for the same refund flow already reachable from a
+// specific row in the Disbursements tab — lets staff jump straight to
+// "find the expense, then refund it" without first navigating there.
+function openRefundExpenseEntryModal(){
+  if(!hasPerm("collectPayment")){
+    showToast(t("Uma haysatid ogolaansho falkan.","You don't have permission for this action."));
+    return;
+  }
+  openModal(`
+    <h3>${t("Dib-u-celin Kharash","Refund Expense")}</h3>
+    <div class="frow"><label>${t("Raadi kharash (nooca, cida loo bixiyay, ama faahfaahin)","Search expense (category, recipient, or memo)")}</label><input type="text" id="reExpSearch" placeholder="${t('Qor...','Type...')}"></div>
+    <div id="reExpResults" class="tx-list" style="max-height:300px;"></div>
+    <div class="actions"><button id="mCancel">${t("Jooji","Cancel")}</button></div>
+  `);
+  document.getElementById("mCancel").addEventListener("click", closeModal);
+  const searchEl = document.getElementById("reExpSearch");
+  const renderResults = ()=>{
+    const q = searchEl.value.trim().toLowerCase();
+    const candidates = db.disbursements
+      .filter(d=>disbursementNetAmount(d) > 0.001)
+      .filter(d=> !q || `${d.category} ${d.recipient||""} ${d.memo||""}`.toLowerCase().includes(q))
+      .sort((a,b)=>b.date.localeCompare(a.date))
+      .slice(0, 25);
+    const results = document.getElementById("reExpResults");
+    results.innerHTML = candidates.length ? candidates.map(d=>`
+      <div class="tx" data-disbid="${d.id}" style="cursor:pointer;">
+        <div class="l"><span>${d.category}${d.recipient?(' — '+d.recipient):''}</span><span class="muted">${d.date}${d.memo?(' — '+d.memo):''}</span></div>
+        <span class="amt">${money(disbursementNetAmount(d))}</span>
+      </div>
+    `).join("") : (q ? `<div class="empty">${t("Wax natiijo ah lama helin.","No results found.")}</div>` : `<div class="empty">${t("Qor si aad u raadiso kharash leh hadhaaga la soo celin karo.","Type to search for an expense with a refundable remaining balance.")}</div>`);
+    results.querySelectorAll("[data-disbid]").forEach(row=>{
+      row.addEventListener("click", ()=>{
+        const d = db.disbursements.find(x=>x.id===row.dataset.disbid);
+        if(d) openRefundDisbursementModal(d, ()=>{ renderDisbursements(); refreshFinancialViews(); });
+      });
+    });
+  };
+  searchEl.addEventListener("input", renderResults);
+  renderResults();
+  searchEl.focus();
+}
+
 function openRefundDisbursementModal(d, onDone){
   const remaining = disbursementNetAmount(d);
   openModal(`
@@ -4352,6 +4394,7 @@ function buildNavGroups(){
     entryTabs.push({id:"giveloan-action", label:t("Deyn Bixin","Give Loan"), icon:"ti-wallet", action:"giveloan"});
     entryTabs.push({id:"chargemember-action", label:t("Codsi Xubin","Charge Member"), icon:"ti-cash-banknote", action:"chargemember"});
     entryTabs.push({id:"loanreceipt-action", label:t("Rasiidka Deynta","Loan Receipt"), icon:"ti-receipt-2", action:"loanreceipt"});
+    entryTabs.push({id:"refundexpense-action", label:t("Dib-u-celin Kharash","Refund Expense"), icon:"ti-receipt-refund", action:"refundexpense"});
   }
   // "Report" group: read-only exports/lookups, separate from the Entry
   // actions above.
@@ -4412,6 +4455,7 @@ function wireNavButtons(container, afterClick){
   wire("giveloan", openGiveLoanModal);
   wire("chargemember", openAddReceivableModal);
   wire("loanreceipt", openLoanReceiptModal);
+  wire("refundexpense", openRefundExpenseEntryModal);
   wire("membersreport", openReportsModal);
   wire("acctreport", openAccountBalanceReportModal);
   wire("balancesheet", openBalanceSheetReportModal);

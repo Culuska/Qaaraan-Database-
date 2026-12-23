@@ -53,21 +53,16 @@ async function ensureSchema(client) {
     memo TEXT,
     account TEXT,
     payable_id TEXT,
-    refunds JSONB DEFAULT '[]',
-    closed BOOLEAN DEFAULT false
+    refunds JSONB DEFAULT '[]'
   )`);
   // ADD COLUMN IF NOT EXISTS too — the disbursements table already exists
   // in production without these columns, so CREATE TABLE IF NOT EXISTS above
   // is a no-op against it (same reasoning as payables.member_id). refunds
-  // holds the expense-return history ([{id, receiptNo, date, amount,
-  // account, method, returnedBy, receivedBy, reason, note, attachmentName,
-  // cancelled, cancelReason, ...}, ...]) — the expense keeps its original
-  // amount, refunds are tracked separately rather than editing it down.
-  // closed marks an expense as reviewed/finalized (manual, admin-only;
-  // separate from whether it's been fully reconciled by amount).
+  // holds money returned after the expense was paid out ([{id, date,
+  // amount, account, note}, ...]) — the expense keeps its original amount,
+  // refunds are tracked separately rather than editing it down.
   await client.query(`ALTER TABLE disbursements ADD COLUMN IF NOT EXISTS payable_id TEXT`);
   await client.query(`ALTER TABLE disbursements ADD COLUMN IF NOT EXISTS refunds JSONB DEFAULT '[]'`);
-  await client.query(`ALTER TABLE disbursements ADD COLUMN IF NOT EXISTS closed BOOLEAN DEFAULT false`);
   await client.query(`CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
     username TEXT UNIQUE NOT NULL,
@@ -204,7 +199,7 @@ async function loadState(client) {
     disbursements: disbursements.rows.map(d => ({
       id: d.id, category: d.category, amount: Number(d.amount), date: d.date,
       recipient: d.recipient, sharedWith: d.shared_with, memo: d.memo, account: d.account,
-      payableId: d.payable_id, refunds: d.refunds || [], closed: !!d.closed,
+      payableId: d.payable_id, refunds: d.refunds || [],
     })),
     users: users.rows.map(u => ({
       id: u.id, username: u.username, password: u.password, role: u.role, permissions: u.permissions || {},
@@ -317,8 +312,8 @@ async function saveState(client, state, expectedVersion) {
 
     await batchInsert(
       client, 'disbursements',
-      ['id', 'category', 'amount', 'date', 'recipient', 'shared_with', 'memo', 'account', 'payable_id', 'refunds', 'closed'],
-      (state.disbursements || []).map(d => [d.id, d.category, d.amount, d.date, d.recipient || null, d.sharedWith || null, d.memo || null, d.account || null, d.payableId || null, JSON.stringify(d.refunds || []), !!d.closed])
+      ['id', 'category', 'amount', 'date', 'recipient', 'shared_with', 'memo', 'account', 'payable_id', 'refunds'],
+      (state.disbursements || []).map(d => [d.id, d.category, d.amount, d.date, d.recipient || null, d.sharedWith || null, d.memo || null, d.account || null, d.payableId || null, JSON.stringify(d.refunds || [])])
     );
     await batchInsert(
       client, 'users',

@@ -85,7 +85,9 @@ async function ensureSchema(client) {
     created_date TEXT,
     paid_date TEXT,
     member_id TEXT REFERENCES members(id) ON DELETE SET NULL,
-    payments JSONB DEFAULT '[]'
+    payments JSONB DEFAULT '[]',
+    received_account TEXT,
+    reimbursement_for TEXT
   )`);
   // ADD COLUMN IF NOT EXISTS, not just declared in the CREATE TABLE above,
   // because CREATE TABLE IF NOT EXISTS is a no-op against a payables table
@@ -94,9 +96,20 @@ async function ensureSchema(client) {
   // "thirdparty", account, payerName, expectsReimbursement}, ...]) — a
   // "thirdparty" entry means someone paid the vendor directly, outside the
   // organization's own account, so it reduces what's owed without any
-  // disbursement/account impact.
+  // disbursement/account impact. received_account is the mirror image of
+  // receivables.given_account: set only when the bill represents a loan
+  // the organization actually took in cash right away (deposited into
+  // this account at creation), as opposed to an ordinary bill owed for
+  // something already consumed with no immediate cash movement.
   await client.query(`ALTER TABLE payables ADD COLUMN IF NOT EXISTS member_id TEXT REFERENCES members(id) ON DELETE SET NULL`);
   await client.query(`ALTER TABLE payables ADD COLUMN IF NOT EXISTS payments JSONB DEFAULT '[]'`);
+  await client.query(`ALTER TABLE payables ADD COLUMN IF NOT EXISTS received_account TEXT`);
+  // reimbursement_for: set only on a payable auto-created because someone
+  // paid another bill directly and expects to be paid back — points at
+  // that original payable's id, so the general ledger doesn't post it as
+  // a second/duplicate new expense (see buildJournalEntries() in
+  // index.html).
+  await client.query(`ALTER TABLE payables ADD COLUMN IF NOT EXISTS reimbursement_for TEXT`);
   await client.query(`CREATE TABLE IF NOT EXISTS receivables (
     id TEXT PRIMARY KEY,
     member_id TEXT REFERENCES members(id) ON DELETE CASCADE,
@@ -215,7 +228,8 @@ async function loadState(client) {
     payables: payables.rows.map(p => ({
       id: p.id, vendor: p.vendor, amount: Number(p.amount), dueDate: p.due_date,
       description: p.description, status: p.status, createdDate: p.created_date, paidDate: p.paid_date,
-      memberId: p.member_id, payments: p.payments || [],
+      memberId: p.member_id, payments: p.payments || [], receivedAccount: p.received_account,
+      reimbursementFor: p.reimbursement_for,
     })),
     receivables: receivables.rows.map(r => ({
       id: r.id, memberId: r.member_id, memberName: r.member_name, amount: Number(r.amount), dueDate: r.due_date,
@@ -334,8 +348,8 @@ async function saveState(client, state, expectedVersion) {
     );
     await batchInsert(
       client, 'payables',
-      ['id', 'vendor', 'amount', 'due_date', 'description', 'status', 'created_date', 'paid_date', 'member_id', 'payments'],
-      (state.payables || []).map(p => [p.id, p.vendor, p.amount, p.dueDate || null, p.description || null, p.status || 'unpaid', p.createdDate || null, p.paidDate || null, p.memberId || null, JSON.stringify(p.payments || [])])
+      ['id', 'vendor', 'amount', 'due_date', 'description', 'status', 'created_date', 'paid_date', 'member_id', 'payments', 'received_account', 'reimbursement_for'],
+      (state.payables || []).map(p => [p.id, p.vendor, p.amount, p.dueDate || null, p.description || null, p.status || 'unpaid', p.createdDate || null, p.paidDate || null, p.memberId || null, JSON.stringify(p.payments || []), p.receivedAccount || null, p.reimbursementFor || null])
     );
     await batchInsert(
       client, 'receivables',

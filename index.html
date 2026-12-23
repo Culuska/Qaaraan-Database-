@@ -4289,6 +4289,43 @@ function openEditReceivableEntryModal(r, onDone){
   });
 }
 
+// Edits the one-time cash-received side of a Payable (a loan the
+// organization took in, deposited into one of its own accounts at
+// creation) — not its later repayments, which are edited/undone through
+// payablePayments()/confirmUndoPayablePayment() instead.
+function openEditPayableReceivedModal(p, onDone){
+  const paidSoFar = payablePaidTotal(p);
+  openModal(`
+    <h3>${t("Wax ka beddel deyn la helay (AP)","Edit loan received")}</h3>
+    <p class="muted">${p.vendor}${paidSoFar>0?` — ${t('horey ayaa loo bixiyay','already paid')}: ${money(paidSoFar)}`:''}</p>
+    <div class="frow"><label>${t("Taariikhda","Date")}</label><input type="date" id="eprDate" value="${p.createdDate||''}"></div>
+    <div class="frow"><label>${t("Lacagta (wadarta deynta)","Amount (total loan)")}</label><input type="number" step="0.01" min="${paidSoFar>0?paidSoFar:0.01}" id="eprAmount" value="${p.amount}"></div>
+    <div class="frow"><label>${t("Faahfaahin","Description")}</label><input type="text" id="eprDesc" value="${(p.description||'').replace(/"/g,'&quot;')}"></div>
+    <div class="frow"><label>${t("Account loo dhigay","Account deposited into")}</label><select id="eprAccount">${jeAccountOptionsHtml(p.receivedAccount)}</select></div>
+    <div class="actions">
+      <button id="mCancel">${t("Maya","Cancel")}</button>
+      <button class="primary" id="mSave">${t("Kaydi","Save")}</button>
+    </div>
+  `);
+  document.getElementById("mCancel").addEventListener("click", closeModal);
+  document.getElementById("mSave").addEventListener("click", async ()=>{
+    const date = document.getElementById("eprDate").value;
+    const amount = parseFloat(document.getElementById("eprAmount").value);
+    if(!amount || amount<=0){ showToast(t("Fadlan buuxi dhammaan xogta si sax ah","Please fill in valid values")); return; }
+    if(amount < paidSoFar){ showToast(t("Lacagta kuma dhimi karto wixii horey loo bixiyay","Amount can't be less than what's already been paid")); return; }
+    const before = `${money(p.amount)} (${p.createdDate})`;
+    p.createdDate = date;
+    p.amount = amount;
+    p.description = document.getElementById("eprDesc").value.trim();
+    p.receivedAccount = document.getElementById("eprAccount").value;
+    logActivity("Wax ka beddel deyn la helay (AP)", `${p.vendor}: ${before} → ${money(p.amount)} (${p.createdDate})`, "direct");
+    await saveDb();
+    closeModal();
+    showToast(t("Waa la kaydiyay","Saved"));
+    if(onDone) onDone(); else refreshFinancialViews();
+  });
+}
+
 // Edits ONE payment already recorded against a loan/charge (date/amount/
 // account) — e.g. it was entered into the wrong account, or for the wrong
 // amount. Keeps the new total paid (this payment plus every other one
@@ -4676,6 +4713,9 @@ function accountBalance(acc){
     for(const p of receivablePayments(r)){ if(p.account===acc.id) bal += p.amount; }
     if(r.givenAccount===acc.id) bal -= r.amount;
   }
+  for(const p of db.payables){
+    if(p.receivedAccount===acc.id) bal += p.amount;
+  }
   return bal;
 }
 
@@ -4691,6 +4731,7 @@ function accountBalanceReportRows(){
     for(const d of db.disbursements) for(const rf of (d.refunds||[])) if(rf.account===acc.id) deposited += rf.amount;
     for(const r of db.receivables) for(const p of receivablePayments(r)) if(p.account===acc.id) deposited += p.amount;
     for(const r of db.receivables) if(r.givenAccount===acc.id) withdrawn += r.amount;
+    for(const p of db.payables) if(p.receivedAccount===acc.id) deposited += p.amount;
     return {id:acc.id, name:acc.name, opening:acc.openingBalance, deposited, withdrawn, balance:accountBalance(acc)};
   });
 }
@@ -4730,6 +4771,11 @@ function accountLedgerFor(accId){
     }
     if(r.givenAccount===accId){
       rows.push({date:r.createdDate, desc:`${t("Deyn la bixiyay (AR)","Loan given")}: ${r.memberName}${r.description?(' — '+r.description):''}`, effect:-r.amount, source:"receivable-given", recId:r.id});
+    }
+  }
+  for(const p of db.payables){
+    if(p.receivedAccount===accId){
+      rows.push({date:p.createdDate, desc:`${t("Deyn la helay (AP)","Loan received")}: ${p.vendor}${p.description?(' — '+p.description):''}`, effect:p.amount, source:"payable-received", payId:p.id});
     }
   }
   rows.sort((a,b)=>a.date.localeCompare(b.date));
@@ -4958,7 +5004,7 @@ function renderAcctBalanceDetail(){
         <td>${r.date}</td><td>${r.desc}</td>
         <td class="amt" style="color:${r.effect<0?'var(--danger-ink)':'var(--accent-ink)'}">${money(r.effect)}</td>
         <td class="amt">${money(r.running)}</td>
-        ${canEdit?`<td class="no-print">${r.source!=="disbursement-refund"?`<button class="edit ab-ledger-edit" data-source="${r.source||''}" data-memberid="${r.memberId||''}" data-txid="${r.txId||''}" data-disbid="${r.disbId||''}" data-recid="${r.recId||''}" data-paymentid="${r.paymentId||''}" style="font-size:11px;">${t('Wax ka beddel','Edit')}</button>`:''}${r.source==="receivable-payment"?` <button class="del ab-ledger-undo" data-recid="${r.recId||''}" data-paymentid="${r.paymentId||''}" style="font-size:11px;">${t('Dib u celi','Undo')}</button>`:''}${r.source==="disbursement-refund"?`<button class="del ab-ledger-undo-refund" data-disbid="${r.disbId||''}" data-refundid="${r.refundId||''}" style="font-size:11px;">${t('Dib u celi','Undo')}</button>`:''}</td>`:''}
+        ${canEdit?`<td class="no-print">${r.source!=="disbursement-refund"?`<button class="edit ab-ledger-edit" data-source="${r.source||''}" data-memberid="${r.memberId||''}" data-txid="${r.txId||''}" data-disbid="${r.disbId||''}" data-recid="${r.recId||''}" data-paymentid="${r.paymentId||''}" data-payid="${r.payId||''}" style="font-size:11px;">${t('Wax ka beddel','Edit')}</button>`:''}${r.source==="receivable-payment"?` <button class="del ab-ledger-undo" data-recid="${r.recId||''}" data-paymentid="${r.paymentId||''}" style="font-size:11px;">${t('Dib u celi','Undo')}</button>`:''}${r.source==="disbursement-refund"?`<button class="del ab-ledger-undo-refund" data-disbid="${r.disbId||''}" data-refundid="${r.refundId||''}" style="font-size:11px;">${t('Dib u celi','Undo')}</button>`:''}</td>`:''}
       </tr>`).join("") : `<tr><td colspan="${canEdit?5:4}" style="text-align:center;color:var(--ink-2);">${t("Wax dhaqdhaqaaq ah lama helin","No transactions found")}</td></tr>`}
     </table>
     <div class="actions no-print" style="margin-top:16px;">
@@ -4972,7 +5018,7 @@ function renderAcctBalanceDetail(){
   if(bulkDelBtn) bulkDelBtn.addEventListener("click", ()=>confirmBulkDeleteLedgerRange(acc, from, to, filtered));
   document.querySelectorAll(".ab-ledger-edit").forEach(btn=>{
     btn.addEventListener("click", ()=>{
-      const { source, memberid, txid, disbid, recid, paymentid } = btn.dataset;
+      const { source, memberid, txid, disbid, recid, paymentid, payid } = btn.dataset;
       const onDone = ()=>{ renderAcctBalanceModal(); refreshFinancialViews(); };
       if(source==="payment"){
         const m = db.members.find(x=>x.id===memberid);
@@ -4988,6 +5034,9 @@ function renderAcctBalanceDetail(){
         const r = db.receivables.find(x=>x.id===recid);
         const p = r && receivablePayments(r).find(x=>x.id===paymentid);
         if(r && p) openEditReceivablePaymentModal(r, p, onDone);
+      } else if(source==="payable-received"){
+        const p = db.payables.find(x=>x.id===payid);
+        if(p) openEditPayableReceivedModal(p, onDone);
       }
     });
   });
@@ -5588,7 +5637,7 @@ function renderPayables(){
     <div class="pay-row ${settled?'paid':'unpaid'}">
       <div class="l">
         <span class="nm">${p.vendor}${settled?` <span class="badge">${t('La bixiyay','Paid')}</span>`:(paidSoFar>0?` <span class="badge">${t('Qayb ahaan la bixiyay','Partially paid')}</span>`:'')}</span>
-        <span class="meta4">${p.description||''} ${p.dueDate?('· '+t('Waa la bixin bilaha','Due')+': '+p.dueDate):''}</span>
+        <span class="meta4">${p.description||''} ${p.dueDate?('· '+t('Waa la bixin bilaha','Due')+': '+p.dueDate):''}${p.receivedAccount?(' · '+t('Lacagta waxaa lagu dhigay','Cash deposited into')+': '+(db.accounts.find(a=>a.id===p.receivedAccount)||{}).name+' ('+(p.createdDate||'')+')'):''}</span>
         ${payHist}
       </div>
       <div style="display:flex;align-items:center;gap:8px;">
@@ -5686,8 +5735,12 @@ function renderAddPayableModal(){
     <h3>${t("Ku dar bill (Accounts Payable)","Add bill (Accounts Payable)")}</h3>
     ${apVendorMemberFieldHtml()}
     <div class="frow"><label>${t("Lacagta","Amount")}</label><input type="number" step="0.01" id="apAmount" placeholder="0.00"></div>
+    <div class="frow"><label>${t("Taariikhda","Date")}</label><input type="date" id="apDate" value="${todayStr()}"></div>
     <div class="frow"><label>${t("Waa la bixin bilaha (ikhtiyaari)","Due date (optional)")}</label><input type="date" id="apDueDate"></div>
     <div class="frow"><label>${t("Faahfaahin","Description")}</label><input type="text" id="apDesc" placeholder="${apPickedMember ? t('tusaale: Codsi deyn/advance','e.g. loan/advance request') : t('sababta bill-ka','reason for the bill')}"></div>
+    <div class="frow"><label>${t("Account loo dhigay (haddii lacag xaadir ah la helay hadda — tusaale deyn laga helay)","Account deposited into (if cash was actually received now — e.g. a loan given TO the organization)")}</label>
+      <select id="apReceivedAccount"><option value="">${t("Ma jiro — lacag hadda ma dhicin","None — no cash received now")}</option>${db.accounts.map(a=>`<option value="${a.id}">${a.name}</option>`).join("")}</select>
+    </div>
     <div class="actions">
       <button id="mCancel">${t("Maya","Cancel")}</button>
       <button class="primary" id="mConfirm">${t("Ku dar","Add")}</button>
@@ -5722,12 +5775,14 @@ function renderAddPayableModal(){
     const vendor = apPickedMember ? apPickedMember.name : document.getElementById("apVendor").value.trim();
     const memberId = apPickedMember ? apPickedMember.id : null;
     const amount = parseFloat(document.getElementById("apAmount").value);
+    const date = document.getElementById("apDate").value || todayStr();
     const dueDate = document.getElementById("apDueDate").value;
     const description = document.getElementById("apDesc").value.trim();
+    const receivedAccount = document.getElementById("apReceivedAccount").value || null;
     if(!vendor){ showToast(t("Geli vendor-ka ama dooro xubin","Enter the vendor or pick a member")); return; }
     if(!amount || amount<=0){ showToast(t("Geli lacag sax ah","Enter a valid amount")); return; }
-    db.payables.push({id:"ap"+Date.now(), vendor, amount, dueDate, description, status:"unpaid", createdDate:todayStr(), memberId});
-    logActivity("Ku darid bill (AP)", `${vendor}: ${money(amount)}${memberId?' ('+t('codsi xubin','member request')+')':''}`, "direct");
+    db.payables.push({id:"ap"+Date.now(), vendor, amount, dueDate, description, status:"unpaid", createdDate:date, memberId, receivedAccount});
+    logActivity("Ku darid bill (AP)", `${vendor}: ${money(amount)}${memberId?' ('+t('codsi xubin','member request')+')':''}${receivedAccount?(' — '+t('lacag la dhigay','cash deposited')+': '+(db.accounts.find(a=>a.id===receivedAccount)||{}).name):''}`, "direct");
     await saveDb();
     playEntrySound();
     closeModal();
@@ -6440,6 +6495,7 @@ function renderAccounts(){
     for(const d of db.disbursements) for(const rf of (d.refunds||[])) if(rf.account===acc.id) deposited += rf.amount;
     for(const r of db.receivables) for(const p of receivablePayments(r)) if(p.account===acc.id) deposited += p.amount;
     for(const r of db.receivables) if(r.givenAccount===acc.id) withdrawn += r.amount;
+    for(const p of db.payables) if(p.receivedAccount===acc.id) deposited += p.amount;
     return `<div class="acct-card">
       <div class="name">${acc.name} ${canManage ? `<button class="edit" data-editacctid="${acc.id}" style="font-size:11px;">${t('Wax ka beddel','Edit')}</button>` : ''} ${canManage && acc.id!=="acc_salaam" ? `<button class="del" data-acctid="${acc.id}" style="font-size:11px;color:var(--danger-ink);">${t('Tirtir','Delete')}</button>` : ''}</div>
       <div class="rows">
@@ -6617,7 +6673,7 @@ function buildJournalEntries(){
     // liability was already recognized when the original bill posted its
     // own "Bill received" entry, so skip a second one here.
     if(!p.reimbursementFor){
-      entries.push({date:p.createdDate||todayStr(), desc:`${t("Bill la helay","Bill received")}: ${p.vendor}${p.description?(' — '+p.description):''}`, debit:firstBankDisb ? expenseAcctName(firstBankDisb.category) : UNCATEGORIZED_AP_EXPENSE, credit:AP, amount:p.amount, kind:"bill"});
+      entries.push({date:p.createdDate||todayStr(), desc:`${t("Bill la helay","Bill received")}: ${p.vendor}${p.description?(' — '+p.description):''}`, debit: p.receivedAccount ? acctName(p.receivedAccount) : (firstBankDisb ? expenseAcctName(firstBankDisb.category) : UNCATEGORIZED_AP_EXPENSE), credit:AP, amount:p.amount, kind: p.receivedAccount ? "loanrcv" : "bill"});
     }
     for(const pm of payments){
       if(pm.type==="bank"){
@@ -8032,9 +8088,9 @@ function downloadBackupExcel(){
   ], [18,16,10,12,24,16,30,12,18,12,12,40]);
 
   addSheet("Payables", [
-    ["id","vendor","amount","dueDate","description","status","createdDate","paidDate","memberId","paidTotal","remaining","payments"],
-    ...db.payables.map(p=>[p.id, p.vendor, p.amount, p.dueDate||"", p.description||"", p.status, p.createdDate||"", p.paidDate||"", p.memberId||"", payablePaidTotal(p), payableRemaining(p), JSON.stringify(payablePayments(p))]),
-  ], [18,24,10,12,24,10,12,12,14,12,12,40]);
+    ["id","vendor","amount","dueDate","description","status","createdDate","paidDate","memberId","receivedAccount","reimbursementFor","paidTotal","remaining","payments"],
+    ...db.payables.map(p=>[p.id, p.vendor, p.amount, p.dueDate||"", p.description||"", p.status, p.createdDate||"", p.paidDate||"", p.memberId||"", p.receivedAccount||"", p.reimbursementFor||"", payablePaidTotal(p), payableRemaining(p), JSON.stringify(payablePayments(p))]),
+  ], [18,24,10,12,24,10,12,12,14,12,14,12,12,40]);
 
   addSheet("Receivables", [
     ["id","memberName","amount","dueDate","description","status","createdDate","paidDate","account","givenAccount","paidTotal","remaining","payments"],

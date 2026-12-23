@@ -64,7 +64,9 @@ CREATE TABLE IF NOT EXISTS payables (
   created_date TEXT,
   paid_date TEXT,
   member_id TEXT REFERENCES members(id) ON DELETE SET NULL,
-  payments JSONB DEFAULT '[]'
+  payments JSONB DEFAULT '[]',
+  received_account TEXT,
+  reimbursement_for TEXT
 );
 -- Partial-payment history ([{id, date, amount, type:"bank"|"thirdparty",
 -- account, payerName, expectsReimbursement}, ...]) — a "thirdparty" entry
@@ -72,6 +74,15 @@ CREATE TABLE IF NOT EXISTS payables (
 -- outside its own bank/cash account, so it reduces what's owed without
 -- any disbursement or account-balance effect.
 ALTER TABLE payables ADD COLUMN IF NOT EXISTS payments JSONB DEFAULT '[]';
+-- received_account: mirror of receivables.given_account — set only when
+-- the bill represents a loan the organization actually took in as cash
+-- right away (deposited into this account at creation), not an ordinary
+-- bill with no immediate cash movement.
+ALTER TABLE payables ADD COLUMN IF NOT EXISTS received_account TEXT;
+-- reimbursement_for: set only on a payable auto-created because someone
+-- paid another bill directly and expects to be paid back — points at
+-- that original payable's id so it isn't double-counted as a new expense.
+ALTER TABLE payables ADD COLUMN IF NOT EXISTS reimbursement_for TEXT;
 
 -- Money the fund owes out TO a member (e.g. an approved loan/advance
 -- request) is just a payable with member_id set instead of NULL — reuses

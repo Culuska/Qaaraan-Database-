@@ -1901,7 +1901,7 @@ function renderSummary(){
   const inactiveBal = inactive.reduce((s,m)=>s+computeBalance(m),0);
   const totalCollected = db.members.reduce((s,m)=>s+totalPaid(m),0);
   const owingCount = db.members.filter(m=>computeBalance(m) > 0).length;
-  const totalDisb = db.disbursements.reduce((s,d)=>s+d.amount,0);
+  const totalDisb = db.disbursements.reduce((s,d)=>s+disbursementNetAmount(d),0);
   const salaamAcct = db.accounts.find(a=>a.id==="acc_salaam");
   const salaamBal = salaamAcct ? accountBalance(salaamAcct) : 0;
   const lockedUsers = db.users.filter(u=>u.lockedAt && (Date.now()-new Date(u.lockedAt).getTime())/60000 < LOCKOUT_MINUTES);
@@ -2552,7 +2552,7 @@ function memberDisbursementBreakdown(m){
   });
   const byCat = {};
   let total = 0;
-  for(const d of items){ byCat[d.category] = (byCat[d.category]||0) + d.amount; total += d.amount; }
+  for(const d of items){ const net = disbursementNetAmount(d); byCat[d.category] = (byCat[d.category]||0) + net; total += net; }
   return {total, byCat, items};
 }
 
@@ -3954,6 +3954,59 @@ function exportCategoryPdf(){
   previewAndSavePdf(doc, `kharash_${disbCatFilter}.pdf`);
 }
 
+function openRefundDisbursementModal(d, onDone){
+  const remaining = disbursementNetAmount(d);
+  openModal(`
+    <h3>${t("Dib-u-celin kharash","Expense refund")}</h3>
+    <p class="muted">${d.category}${d.recipient?(' — '+d.recipient):''} — ${t("Hadhaaga","Remaining")}: ${money(remaining)} (${t("wadarta","of total")} ${money(d.amount)})</p>
+    <div class="frow"><label>${t("Taariikhda","Date")}</label><input type="date" id="rfDate" value="${todayStr()}"></div>
+    <div class="frow"><label>${t("Lacagta la soo celiyay","Amount refunded")}</label><input type="number" step="0.01" min="0.01" max="${remaining.toFixed(2)}" id="rfAmount" value="${remaining.toFixed(2)}"></div>
+    <div class="frow"><label>${t("Account loo soo celiyay","Account received into")}</label>
+      <select id="rfAccount">${db.accounts.map(a=>`<option value="${a.id}" ${a.id===d.account?'selected':''}>${a.name}</option>`).join("")}</select>
+    </div>
+    <div class="frow"><label>${t("Faahfaahin (ikhtiyaari)","Note (optional)")}</label><input type="text" id="rfNote"></div>
+    <div class="actions">
+      <button id="mCancel">${t("Maya","Cancel")}</button>
+      <button class="primary" id="mSave">${t("Kaydi","Save")}</button>
+    </div>
+  `);
+  document.getElementById("mCancel").addEventListener("click", closeModal);
+  document.getElementById("mSave").addEventListener("click", async ()=>{
+    const date = document.getElementById("rfDate").value;
+    const amount = parseFloat(document.getElementById("rfAmount").value);
+    const account = document.getElementById("rfAccount").value;
+    const note = document.getElementById("rfNote").value.trim();
+    if(!date || !amount || amount<=0){ showToast(t("Fadlan buuxi dhammaan xogta si sax ah","Please fill in valid values")); return; }
+    if(amount > remaining + 0.001){ showToast(t("Lacagtan way ka badan tahay hadhaaga kharashka","This amount is more than what's left on this expense")); return; }
+    if(!d.refunds) d.refunds = [];
+    d.refunds.push({id:"rf"+Date.now()+"_"+Math.random().toString(36).slice(2,7), date, amount, account, note});
+    logActivity("Dib-u-celin kharash", `${d.category}${d.recipient?(' — '+d.recipient):''}: ${money(amount)} (${date})`, "direct");
+    await saveDb();
+    closeModal();
+    showToast(t("Waa la kaydiyay","Saved"));
+    if(onDone) onDone();
+  });
+}
+
+function confirmUndoDisbursementRefund(d, rf, onDone){
+  openModal(`
+    <h3>${t("Ma hubtaa","Are you sure")}?</h3>
+    <p class="muted">${t("Ma hubtaa inaad dib u celiso dib-u-celintan","Are you sure you want to undo this refund")}: ${d.category} — ${money(rf.amount)} (${rf.date})? ${t("Tani waxay ka saaraysaa lacagta account-ka, waxayna ku darayaan kharashka hadhaaga.","This removes the amount from the account and adds it back to what's left owing on this expense.")}</p>
+    <div class="actions">
+      <button id="mCancel">${t("Maya","No")}</button>
+      <button class="ghost-danger" id="mConfirm">${t("Haa, dib u celi","Yes, undo")}</button>
+    </div>
+  `);
+  document.getElementById("mCancel").addEventListener("click", closeModal);
+  document.getElementById("mConfirm").addEventListener("click", async ()=>{
+    d.refunds = (d.refunds||[]).filter(x=>x.id!==rf.id);
+    logActivity("Dib u celinta dib-u-celin kharash (undo)", `${d.category}: ${money(rf.amount)} (${rf.date})`, "direct");
+    await saveDb();
+    closeModal();
+    if(onDone) onDone();
+  });
+}
+
 function renderDisbursements(){
   const acctSel = document.getElementById("disbAccount");
   if(acctSel) acctSel.innerHTML = db.accounts.map(a=>`<option value="${a.id}">${a.name}</option>`).join("");
@@ -3965,8 +4018,9 @@ function renderDisbursements(){
   const totalsByCat = {};
   let total = 0;
   for(const d of db.disbursements){
-    totalsByCat[d.category] = (totalsByCat[d.category]||0) + d.amount;
-    total += d.amount;
+    const net = disbursementNetAmount(d);
+    totalsByCat[d.category] = (totalsByCat[d.category]||0) + net;
+    total += net;
   }
   if(hasPerm("viewReports")){
     document.getElementById("disbSummary").innerHTML = Object.entries(totalsByCat).map(([cat,amt])=>`
@@ -3989,11 +4043,11 @@ function renderDisbursements(){
     const byMonth = {};
     for(const d of filtered){
       const mk = d.date.slice(0,7);
-      byMonth[mk] = (byMonth[mk]||0) + d.amount;
+      byMonth[mk] = (byMonth[mk]||0) + disbursementNetAmount(d);
     }
     const months = Object.keys(byMonth).sort().reverse();
     monthlyEl.innerHTML = `
-      <div class="muted" style="margin-bottom:6px;">${t("Xisaabta bille ahaan","Monthly breakdown")} — ${filtered.length} ${t("diiwaan","records")}, ${t("wadarta","total")} ${money(filtered.reduce((s,d)=>s+d.amount,0))}</div>
+      <div class="muted" style="margin-bottom:6px;">${t("Xisaabta bille ahaan","Monthly breakdown")} — ${filtered.length} ${t("diiwaan","records")}, ${t("wadarta","total")} ${money(filtered.reduce((s,d)=>s+disbursementNetAmount(d),0))}</div>
       <div style="border:1px solid var(--line);border-radius:8px;overflow:hidden;">
         ${months.length ? months.map(mk=>`
           <div class="month-row"><span class="lbl2">${MONTH_LABEL[mk] || mk}</span><span class="amt2">${money(byMonth[mk])}</span></div>
@@ -4004,7 +4058,7 @@ function renderDisbursements(){
     const byPerson = {};
     for(const d of filtered){
       const name = (d.recipient||"").trim() || t("(Aan la sheegin)","(Not specified)");
-      byPerson[name] = (byPerson[name]||0) + d.amount;
+      byPerson[name] = (byPerson[name]||0) + disbursementNetAmount(d);
     }
     const people = Object.keys(byPerson).sort((a,b)=>byPerson[b]-byPerson[a]);
     personEl.innerHTML = `
@@ -4029,21 +4083,61 @@ function renderDisbursements(){
   }
 
   const canDel = hasPerm("delete");
+  const canManage = hasPerm("collectPayment");
+  const acctLabel = (id)=>(db.accounts.find(a=>a.id===id)||{}).name || id || "";
   const listSource = disbRecipientFilter ? filtered.filter(d=>((d.recipient||"").trim()||t("(Aan la sheegin)","(Not specified)"))===disbRecipientFilter) : filtered;
   const sorted = [...listSource].sort((a,b)=>b.date.localeCompare(a.date));
-  document.getElementById("disbList").innerHTML = sorted.length ? sorted.map(d=>`
+  document.getElementById("disbList").innerHTML = sorted.length ? sorted.map(d=>{
+    const refunded = disbursementRefundTotal(d);
+    const net = disbursementNetAmount(d);
+    const refundHist = (d.refunds||[]).length ? `
+      <div style="padding-left:16px;margin-top:4px;">
+        ${d.refunds.map(rf=>`
+          <div class="tx" style="padding:4px 0;border-bottom:none;">
+            <div class="l"><span class="muted">${t("La soo celiyay","Refunded")}: ${rf.date} — ${acctLabel(rf.account)}${rf.note?(' — '+rf.note):''}</span></div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span class="amt" style="color:var(--accent-ink);">${money(rf.amount)}</span>
+              ${canManage ? `<button data-disbid="${d.id}" data-refundid="${rf.id}" data-act="undorefund" style="font-size:11px;">${t('Dib u celi','Undo')}</button>` : ''}
+            </div>
+          </div>
+        `).join("")}
+      </div>
+    ` : '';
+    return `
     <div class="disb-row">
       <div class="l">
-        <span><span class="disb-cat">${d.category}</span> &nbsp;${d.date} ${d.recipient?(' — '+d.recipient):''}${d.sharedWith?(' · '+t('Lala wadaagay','Shared with')+': '+d.sharedWith):''}</span>
+        <span><span class="disb-cat">${d.category}</span> &nbsp;${d.date} ${d.recipient?(' — '+d.recipient):''}${d.sharedWith?(' · '+t('Lala wadaagay','Shared with')+': '+d.sharedWith):''} ${refunded>0?`<span class="badge">${t('Qayb ahaan dib loo celiyay','Partially refunded')}</span>`:''}</span>
         <span class="muted">${d.memo}</span>
+        ${refundHist}
       </div>
       <div style="display:flex;align-items:center;gap:10px;">
-        <span class="amt">-${money(d.amount)}</span>
+        <span class="amt">-${money(net)}${refunded>0?` <span class="muted" style="font-size:11px;">(${t('wadarta','of')} ${money(d.amount)})</span>`:''}</span>
+        ${(canManage && net>0.001) ? `<button data-act="refund" data-disbid="${d.id}" title="${t('Dib u celin','Refund')}">${t('Dib u celin','Refund')}</button>` : ''}
         ${canDel ? `<button class="del" data-id="${d.id}" title="${t('Tirtir','Delete')}">✕</button>` : ''}
       </div>
     </div>
-  `).join("") : `<div class="empty">${t("Wali lama diiwaangelin kharash.","No expenses recorded yet.")}</div>`;
+  `;
+  }).join("") : `<div class="empty">${t("Wali lama diiwaangelin kharash.","No expenses recorded yet.")}</div>`;
   document.getElementById("disbFoot").textContent = `${sorted.length} / ${db.disbursements.length} ${t("kharash oo la muujinayo","expenses shown")}`;
+
+  if(canManage){
+    document.querySelectorAll("#disbList [data-act='undorefund']").forEach(btn=>{
+      btn.addEventListener("click", (e)=>{
+        e.stopPropagation();
+        const d = db.disbursements.find(x=>x.id===btn.dataset.disbid);
+        const rf = d && (d.refunds||[]).find(x=>x.id===btn.dataset.refundid);
+        if(!d || !rf) return;
+        confirmUndoDisbursementRefund(d, rf, ()=>{ renderDisbursements(); refreshFinancialViews(); });
+      });
+    });
+    document.querySelectorAll("#disbList [data-act='refund']").forEach(btn=>{
+      btn.addEventListener("click", (e)=>{
+        e.stopPropagation();
+        const d = db.disbursements.find(x=>x.id===btn.dataset.disbid);
+        if(d) openRefundDisbursementModal(d, ()=>{ renderDisbursements(); refreshFinancialViews(); });
+      });
+    });
+  }
 
   document.querySelectorAll("#disbList .del").forEach(btn=>{
     btn.addEventListener("click", ()=>{
@@ -4492,6 +4586,16 @@ function materializeReceivablePayments(r){
   return r.payments;
 }
 
+// Same partial-amount pattern as receivable payments, but for money that
+// comes back after an expense was already paid out (e.g. a hospital bill
+// that was overpaid and partly returned). d.refunds is an array of
+// {id, date, amount, account, note} — the original expense is left at
+// its full, historically-accurate amount; refunds are separate inflows,
+// possibly into a different account than the one the expense was paid
+// from, same as how a receivable's payments can each land anywhere.
+function disbursementRefundTotal(d){ return (d.refunds||[]).reduce((s,rf)=>s+rf.amount,0); }
+function disbursementNetAmount(d){ return Math.max(0, Math.round((d.amount - disbursementRefundTotal(d))*100)/100); }
+
 function accountBalance(acc){
   let bal = acc.openingBalance;
   for(const m of db.members){
@@ -4501,6 +4605,7 @@ function accountBalance(acc){
   }
   for(const d of db.disbursements){
     if(d.account===acc.id) bal -= d.amount;
+    for(const rf of (d.refunds||[])){ if(rf.account===acc.id) bal += rf.amount; }
   }
   for(const r of db.receivables){
     for(const p of receivablePayments(r)){ if(p.account===acc.id) bal += p.amount; }
@@ -4518,6 +4623,7 @@ function accountBalanceReportRows(){
     let deposited = 0, withdrawn = 0;
     for(const m of db.members) for(const tx of m.transactions) if(tx.type==="payment" && tx.account===acc.id) deposited += tx.amount;
     for(const d of db.disbursements) if(d.account===acc.id) withdrawn += d.amount;
+    for(const d of db.disbursements) for(const rf of (d.refunds||[])) if(rf.account===acc.id) deposited += rf.amount;
     for(const r of db.receivables) for(const p of receivablePayments(r)) if(p.account===acc.id) deposited += p.amount;
     for(const r of db.receivables) if(r.givenAccount===acc.id) withdrawn += r.amount;
     return {id:acc.id, name:acc.name, opening:acc.openingBalance, deposited, withdrawn, balance:accountBalance(acc)};
@@ -4544,6 +4650,11 @@ function accountLedgerFor(accId){
     if(d.account===accId){
       const label = d.recipient || d.memo || "";
       rows.push({date:d.date, desc:`${t("Kharash","Expense")}: ${d.category}${label?(' — '+label):''}`, effect:-d.amount, source:"disbursement", disbId:d.id});
+    }
+    for(const rf of (d.refunds||[])){
+      if(rf.account===accId){
+        rows.push({date:rf.date, desc:`${t("Dib-u-celin kharash","Expense refund")}: ${d.category}${rf.note?(' — '+rf.note):''}`, effect:rf.amount, source:"disbursement-refund", disbId:d.id, refundId:rf.id});
+      }
     }
   }
   for(const r of db.receivables){
@@ -4592,14 +4703,21 @@ function renderAcctBalanceModal(){
 // regardless of which account paid it (mirrors the 4 categories offered in
 // the New Journal Entry expense picker — JE_EXPENSE_CATEGORIES).
 function expenseCategoryTotal(category){
-  return db.disbursements.filter(d=>d.category===category).reduce((s,d)=>s+d.amount,0);
+  return db.disbursements.filter(d=>d.category===category).reduce((s,d)=>s+disbursementNetAmount(d),0);
 }
 
 // Same shape as accountLedgerFor, but for an expense category instead of a
 // bank account — no opening balance to carry forward, so "running" here is
 // just a cumulative total spent, not a true balance.
 function expenseCategoryLedger(category){
-  const rows = db.disbursements.filter(d=>d.category===category).map(d=>({date:d.date, desc:d.recipient||d.memo||"", amount:d.amount}));
+  const rows = [];
+  for(const d of db.disbursements){
+    if(d.category !== category) continue;
+    rows.push({date:d.date, desc:d.recipient||d.memo||"", amount:d.amount});
+    for(const rf of (d.refunds||[])){
+      rows.push({date:rf.date, desc:`${t("Dib-u-celin","Refund")}${d.recipient?(' — '+d.recipient):''}${rf.note?(' — '+rf.note):''}`, amount:-rf.amount});
+    }
+  }
   rows.sort((a,b)=>a.date.localeCompare(b.date));
   let running = 0;
   for(const r of rows){ running += r.amount; r.running = running; }
@@ -4734,6 +4852,9 @@ function confirmBulkDeleteLedgerRange(acc, from, to, rows){
             rec.payments = materializeReceivablePayments(rec).filter(x=>x.id!==r.paymentId);
             rec.status = "unpaid"; rec.paidDate = null; rec.account = null;
           }
+        } else if(r.source==="disbursement-refund"){
+          const d = db.disbursements.find(x=>x.id===r.disbId);
+          if(d) d.refunds = (d.refunds||[]).filter(x=>x.id!==r.refundId);
         }
       }
       logActivity("Tirtirid kooxeed (bulk delete)", `${acc.name}: ${rows.length} ${t("dhaqdhaqaaq","transactions")} (${from} → ${to}), ${t("wadarta","total")} ${money(total)}`, "direct");
@@ -4772,7 +4893,7 @@ function renderAcctBalanceDetail(){
         <td>${r.date}</td><td>${r.desc}</td>
         <td class="amt" style="color:${r.effect<0?'var(--danger-ink)':'var(--accent-ink)'}">${money(r.effect)}</td>
         <td class="amt">${money(r.running)}</td>
-        ${canEdit?`<td class="no-print"><button class="edit ab-ledger-edit" data-source="${r.source||''}" data-memberid="${r.memberId||''}" data-txid="${r.txId||''}" data-disbid="${r.disbId||''}" data-recid="${r.recId||''}" data-paymentid="${r.paymentId||''}" style="font-size:11px;">${t('Wax ka beddel','Edit')}</button>${r.source==="receivable-payment"?` <button class="del ab-ledger-undo" data-recid="${r.recId||''}" data-paymentid="${r.paymentId||''}" style="font-size:11px;">${t('Dib u celi','Undo')}</button>`:''}</td>`:''}
+        ${canEdit?`<td class="no-print">${r.source!=="disbursement-refund"?`<button class="edit ab-ledger-edit" data-source="${r.source||''}" data-memberid="${r.memberId||''}" data-txid="${r.txId||''}" data-disbid="${r.disbId||''}" data-recid="${r.recId||''}" data-paymentid="${r.paymentId||''}" style="font-size:11px;">${t('Wax ka beddel','Edit')}</button>`:''}${r.source==="receivable-payment"?` <button class="del ab-ledger-undo" data-recid="${r.recId||''}" data-paymentid="${r.paymentId||''}" style="font-size:11px;">${t('Dib u celi','Undo')}</button>`:''}${r.source==="disbursement-refund"?`<button class="del ab-ledger-undo-refund" data-disbid="${r.disbId||''}" data-refundid="${r.refundId||''}" style="font-size:11px;">${t('Dib u celi','Undo')}</button>`:''}</td>`:''}
       </tr>`).join("") : `<tr><td colspan="${canEdit?5:4}" style="text-align:center;color:var(--ink-2);">${t("Wax dhaqdhaqaaq ah lama helin","No transactions found")}</td></tr>`}
     </table>
     <div class="actions no-print" style="margin-top:16px;">
@@ -4813,6 +4934,14 @@ function renderAcctBalanceDetail(){
       confirmUndoReceivablePayment(r, p, ()=>{ renderAcctBalanceModal(); refreshFinancialViews(); });
     });
   });
+  document.querySelectorAll(".ab-ledger-undo-refund").forEach(btn=>{
+    btn.addEventListener("click", ()=>{
+      const d = db.disbursements.find(x=>x.id===btn.dataset.disbid);
+      const rf = d && (d.refunds||[]).find(x=>x.id===btn.dataset.refundid);
+      if(!d || !rf) return;
+      confirmUndoDisbursementRefund(d, rf, ()=>{ renderAcctBalanceModal(); refreshFinancialViews(); });
+    });
+  });
 }
 
 function renderExpenseCategoryDetail(){
@@ -4834,7 +4963,7 @@ function renderExpenseCategoryDetail(){
     </div>
     <table class="bs-table">
       <tr class="bs-section"><td>${t("Taariikh","Date")}</td><td>${t("Faahfaahin","Description")}</td><td class="amt">${t("Qadarka","Amount")}</td><td class="amt">${t("Wadarta socota","Running total")}</td></tr>
-      ${filtered.length ? filtered.map(r=>`<tr><td>${r.date}</td><td>${r.desc}</td><td class="amt" style="color:var(--danger-ink);">${money(r.amount)}</td><td class="amt">${money(r.running)}</td></tr>`).join("") : `<tr><td colspan="4" style="text-align:center;color:var(--ink-2);">${t("Wax dhaqdhaqaaq ah lama helin","No transactions found")}</td></tr>`}
+      ${filtered.length ? filtered.map(r=>`<tr><td>${r.date}</td><td>${r.desc}</td><td class="amt" style="color:${r.amount<0?'var(--accent-ink)':'var(--danger-ink)'};">${money(r.amount)}</td><td class="amt">${money(r.running)}</td></tr>`).join("") : `<tr><td colspan="4" style="text-align:center;color:var(--ink-2);">${t("Wax dhaqdhaqaaq ah lama helin","No transactions found")}</td></tr>`}
     </table>
     <div class="actions no-print" style="margin-top:16px;">
       <button id="abBack">${t("Dib u noqo","Back")}</button>
@@ -5183,7 +5312,7 @@ function renderFinancialSummary(){
   const totalAR = db.members.reduce((s,m)=>{ const b = computeBalance(m); return b>0 ? s+b : s; }, 0)
     + db.receivables.reduce((s,r)=>s+receivableRemaining(r),0);
   const totalAP = db.payables.filter(p=>p.status==="unpaid").reduce((s,p)=>s+p.amount,0);
-  const totalExpenses = db.disbursements.reduce((s,d)=>s+d.amount,0);
+  const totalExpenses = db.disbursements.reduce((s,d)=>s+disbursementNetAmount(d),0);
   const totalBadDebt = db.members.reduce((s,m)=>s+totalWrittenOff(m),0) + historicalBadDebtTotal();
   const netPosition = totalAR - totalAP;
 
@@ -6141,6 +6270,7 @@ function renderAccounts(){
     let deposited = 0, withdrawn = 0;
     for(const m of db.members) for(const tx of m.transactions) if(tx.type==="payment" && tx.account===acc.id) deposited += tx.amount;
     for(const d of db.disbursements) if(d.account===acc.id) withdrawn += d.amount;
+    for(const d of db.disbursements) for(const rf of (d.refunds||[])) if(rf.account===acc.id) deposited += rf.amount;
     for(const r of db.receivables) for(const p of receivablePayments(r)) if(p.account===acc.id) deposited += p.amount;
     for(const r of db.receivables) if(r.givenAccount===acc.id) withdrawn += r.amount;
     return `<div class="acct-card">
@@ -6322,6 +6452,9 @@ function buildJournalEntries(){
   for(const d of db.disbursements){
     if(d.payableId) continue; // already posted above as a Dr AP / Cr Bank entry
     entries.push({date:d.date, desc:`${t("Kharash","Expense")}: ${d.category}${d.recipient?(' — '+d.recipient):''}`, debit:expenseAcctName(d.category), credit:acctName(d.account), amount:d.amount, kind:"exp"});
+    for(const rf of (d.refunds||[])){
+      entries.push({date:rf.date, desc:`${t("Dib-u-celin kharash","Expense refund")}: ${d.category}${rf.note?(' — '+rf.note):''}`, debit:acctName(rf.account), credit:expenseAcctName(d.category), amount:rf.amount, kind:"exprefund"});
+    }
   }
   // Give Loan / Receive (Accounts Receivable) — accountBalance() already
   // treats these as real cash movements (Dr AR/Cr Bank when given, Dr
@@ -7716,9 +7849,9 @@ function downloadBackupExcel(){
   addSheet("Transactions", [["memberName","memberId","type","amount","date","note","account"], ...txRows], [28,14,10,10,12,30,12]);
 
   addSheet("Disbursements", [
-    ["id","category","amount","date","recipient","sharedWith","memo","account","payableId"],
-    ...db.disbursements.map(d=>[d.id, d.category, d.amount, d.date, d.recipient||"", d.sharedWith||"", d.memo||"", d.account||"", d.payableId||""]),
-  ], [18,16,10,12,24,16,30,12,18]);
+    ["id","category","amount","date","recipient","sharedWith","memo","account","payableId","refundTotal","netAmount","refunds"],
+    ...db.disbursements.map(d=>[d.id, d.category, d.amount, d.date, d.recipient||"", d.sharedWith||"", d.memo||"", d.account||"", d.payableId||"", disbursementRefundTotal(d), disbursementNetAmount(d), JSON.stringify(d.refunds||[])]),
+  ], [18,16,10,12,24,16,30,12,18,12,12,40]);
 
   addSheet("Payables", [
     ["id","vendor","amount","dueDate","description","status","createdDate","paidDate","memberId"],

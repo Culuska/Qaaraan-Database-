@@ -31,9 +31,14 @@ CREATE TABLE IF NOT EXISTS disbursements (
   shared_with TEXT,
   memo TEXT,
   account TEXT,
-  payable_id TEXT
+  payable_id TEXT,
+  refunds JSONB DEFAULT '[]'
 );
 ALTER TABLE disbursements ADD COLUMN IF NOT EXISTS payable_id TEXT;
+-- Money returned after the expense was paid out ([{id, date, amount,
+-- account, note}, ...]) — the expense keeps its original amount, refunds
+-- are tracked separately rather than editing it down.
+ALTER TABLE disbursements ADD COLUMN IF NOT EXISTS refunds JSONB DEFAULT '[]';
 
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,

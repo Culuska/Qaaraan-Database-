@@ -32,13 +32,19 @@ CREATE TABLE IF NOT EXISTS disbursements (
   memo TEXT,
   account TEXT,
   payable_id TEXT,
-  refunds JSONB DEFAULT '[]'
+  refunds JSONB DEFAULT '[]',
+  closed BOOLEAN DEFAULT false
 );
 ALTER TABLE disbursements ADD COLUMN IF NOT EXISTS payable_id TEXT;
--- Money returned after the expense was paid out ([{id, date, amount,
--- account, note}, ...]) — the expense keeps its original amount, refunds
--- are tracked separately rather than editing it down.
+-- Expense-return history ([{id, receiptNo, date, amount, account, method,
+-- returnedBy, receivedBy, reason, note, attachmentName, cancelled,
+-- cancelReason, ...}, ...]) — the expense keeps its original amount,
+-- returns are tracked separately rather than editing it down. A cancelled
+-- return is kept and flagged, never deleted, per the audit-trail
+-- requirement. closed marks an expense reviewed/finalized (manual,
+-- admin-only; separate from whether it's been fully reconciled by amount).
 ALTER TABLE disbursements ADD COLUMN IF NOT EXISTS refunds JSONB DEFAULT '[]';
+ALTER TABLE disbursements ADD COLUMN IF NOT EXISTS closed BOOLEAN DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,

@@ -4630,6 +4630,27 @@ function materializeReceivablePayments(r){
   return r.payments;
 }
 
+// Same partial-amount pattern, for a Payable (money the organization owes
+// out). A payment is either "bank" (paid from one of this app's own
+// accounts — a disbursement is created alongside it, same as before) or
+// "thirdparty" (someone paid the vendor directly, outside any account
+// here, so it reduces what's owed with zero account-balance effect).
+function payablePayments(p){
+  if(p.payments) return p.payments;
+  if(p.status==="paid"){
+    const linkedDisb = db.disbursements.find(d=>d.payableId===p.id);
+    return [{id:"legacy", date:p.paidDate||p.createdDate, amount:p.amount, type:"bank", account: linkedDisb?linkedDisb.account:null}];
+  }
+  return [];
+}
+function payablePaidTotal(p){ return payablePayments(p).reduce((s,pm)=>s+pm.amount,0); }
+function payableRemaining(p){ return Math.max(0, Math.round((p.amount - payablePaidTotal(p))*100)/100); }
+function payableIsSettled(p){ return payableRemaining(p) <= 0.001; }
+function materializePayablePayments(p){
+  if(!p.payments) p.payments = payablePayments(p);
+  return p.payments;
+}
+
 // Same partial-amount pattern as receivable payments, but for money that
 // comes back after an expense was already paid out (e.g. a hospital bill
 // that was overpaid and partly returned). d.refunds is an array of
@@ -5355,7 +5376,7 @@ function computeAccountImpact(acc){
 function renderFinancialSummary(){
   const totalAR = db.members.reduce((s,m)=>{ const b = computeBalance(m); return b>0 ? s+b : s; }, 0)
     + db.receivables.reduce((s,r)=>s+receivableRemaining(r),0);
-  const totalAP = db.payables.filter(p=>p.status==="unpaid").reduce((s,p)=>s+p.amount,0);
+  const totalAP = db.payables.reduce((s,p)=>s+payableRemaining(p),0);
   const totalExpenses = db.disbursements.reduce((s,d)=>s+disbursementNetAmount(d),0);
   const totalBadDebt = db.members.reduce((s,m)=>s+totalWrittenOff(m),0) + historicalBadDebtTotal();
   const netPosition = totalAR - totalAP;
@@ -5540,35 +5561,68 @@ function renderPayables(){
   const canManage = hasPerm("collectPayment");
   document.getElementById("btnAddPayable").style.display = canManage ? "" : "none";
   const sorted = [...db.payables].sort((a,b)=>{
-    if(a.status !== b.status) return a.status==="unpaid" ? -1 : 1;
+    const aSettled = payableIsSettled(a), bSettled = payableIsSettled(b);
+    if(aSettled !== bSettled) return aSettled ? 1 : -1;
     return (b.dueDate||"").localeCompare(a.dueDate||"");
   });
   const list = document.getElementById("payablesList");
-  list.innerHTML = sorted.length ? sorted.map(p=>`
-    <div class="pay-row ${p.status}">
+  list.innerHTML = sorted.length ? sorted.map(p=>{
+    const paidSoFar = payablePaidTotal(p);
+    const remaining = payableRemaining(p);
+    const settled = payableIsSettled(p);
+    const payments = payablePayments(p);
+    const payHist = payments.length ? `
+      <div style="padding-left:16px;margin-top:4px;">
+        ${payments.map(pm=>`
+          <div class="tx" style="padding:4px 0;border-bottom:none;">
+            <div class="l"><span class="meta4">${t("La bixiyay","Paid")}: ${pm.date} — ${pm.type==="thirdparty"?(t("Qof kale","Third party")+': '+pm.payerName+(pm.expectsReimbursement?(' ('+t('dib-u-celin','reimbursement')+')'):'')):(db.accounts.find(a=>a.id===pm.account)||{}).name||''}</span></div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span class="amt" style="color:var(--danger-ink);">${money(pm.amount)}</span>
+              ${canManage ? `<button data-payid="${p.id}" data-pmid="${pm.id}" data-act="undopay" style="font-size:11px;">${t('Dib u celi','Undo')}</button>` : ''}
+            </div>
+          </div>
+        `).join("")}
+      </div>
+    ` : '';
+    return `
+    <div class="pay-row ${settled?'paid':'unpaid'}">
       <div class="l">
-        <span class="nm">${p.vendor}${p.status==="paid"?` <span class="badge">${t('La bixiyay','Paid')}</span>`:''}</span>
+        <span class="nm">${p.vendor}${settled?` <span class="badge">${t('La bixiyay','Paid')}</span>`:(paidSoFar>0?` <span class="badge">${t('Qayb ahaan la bixiyay','Partially paid')}</span>`:'')}</span>
         <span class="meta4">${p.description||''} ${p.dueDate?('· '+t('Waa la bixin bilaha','Due')+': '+p.dueDate):''}</span>
+        ${payHist}
       </div>
       <div style="display:flex;align-items:center;gap:8px;">
-        <span class="amt">${money(p.amount)}</span>
-        ${(p.status==="unpaid" && canManage) ? `<button data-payid="${p.id}" data-act="pay">${t('Bixi','Pay')}</button>` : ''}
+        <span class="amt">${money(remaining)}${paidSoFar>0?` <span class="muted" style="font-size:11px;">(${t('wadarta','of')} ${money(p.amount)})</span>`:''}</span>
+        ${(!settled && canManage) ? `<button data-payid="${p.id}" data-act="pay">${t('Bixi','Pay')}</button>` : ''}
         ${canManage ? `<button class="del" data-payid="${p.id}" data-act="del" title="${t('Tirtir','Delete')}">✕</button>` : ''}
       </div>
     </div>
-  `).join("") : `<div class="empty">${t("Wax bill ah lama diiwaangelin.","No bills recorded yet.")}</div>`;
-  document.getElementById("payablesFoot").textContent = `${db.payables.filter(p=>p.status==='unpaid').length} ${t("bill oo aan la bixin","unpaid bills")}, ${db.payables.filter(p=>p.status==='paid').length} ${t("oo la bixiyay","paid")}`;
+  `;
+  }).join("") : `<div class="empty">${t("Wax bill ah lama diiwaangelin.","No bills recorded yet.")}</div>`;
+  document.getElementById("payablesFoot").textContent = `${db.payables.filter(p=>!payableIsSettled(p)).length} ${t("bill oo aan la bixin","unpaid bills")}, ${db.payables.filter(p=>payableIsSettled(p)).length} ${t("oo la bixiyay","paid")}`;
 
   list.querySelectorAll("[data-act='pay']").forEach(btn=>{
     btn.addEventListener("click", ()=>openPayBillModal(btn.dataset.payid));
   });
+  if(canManage){
+    list.querySelectorAll("[data-act='undopay']").forEach(btn=>{
+      btn.addEventListener("click", (e)=>{
+        e.stopPropagation();
+        const p = db.payables.find(x=>x.id===btn.dataset.payid);
+        const pm = p && payablePayments(p).find(x=>x.id===btn.dataset.pmid);
+        if(!p || !pm) return;
+        confirmUndoPayablePayment(p, pm, ()=>{ renderPayables(); refreshFinancialViews(); });
+      });
+    });
+  }
   list.querySelectorAll("[data-act='del']").forEach(btn=>{
     btn.addEventListener("click", ()=>{
       const p = db.payables.find(x=>x.id===btn.dataset.payid);
       if(!p) return;
+      const paidSoFar = payablePaidTotal(p);
       openModal(`
         <h3>${t("Ma hubtaa","Are you sure")}?</h3>
-        <p class="muted">${t("Ma hubtaa inaad tirtirto bill-kan","Are you sure you want to delete this bill")}: ${p.vendor} — ${money(p.amount)}?</p>
+        <p class="muted">${t("Ma hubtaa inaad tirtirto bill-kan","Are you sure you want to delete this bill")}: ${p.vendor} — ${money(p.amount)}?${paidSoFar>0?` ${t('Waxaa horey loo bixiyay','Already paid')}: ${money(paidSoFar)} — ${t('taasina way la tirtiri doontaa diiwaankeeda.','that payment history will be deleted too.')}`:''}</p>
         <div class="actions">
           <button id="mCancel">${t("Maya","No")}</button>
           <button class="ghost-danger" id="mConfirm">${t("Haa, tirtir","Yes, delete")}</button>
@@ -5681,39 +5735,108 @@ function renderAddPayableModal(){
   });
 }
 
+// Paying a bill isn't always a single bank transaction: part (or all) of
+// it can be settled by someone else paying the vendor directly, outside
+// any account this app tracks (see payablePayments() above). Lets the
+// admin pick either a normal bank payment (creates a disbursement, same
+// as before) or a third-party payment (no disbursement — zero account
+// impact — with an optional auto-created reimbursement payable if that
+// person expects to be paid back).
 function openPayBillModal(payId){
   const p = db.payables.find(x=>x.id===payId);
   if(!p) return;
+  let payType = "bank";
+  const render = ()=>{
+    const remaining = payableRemaining(p);
+    const prevPaid = payablePaidTotal(p);
+    openModal(`
+      <h3>${t("Bixi bill","Pay bill")} — ${p.vendor}</h3>
+      <p class="muted">${t("Wadarta","Total")}: ${money(p.amount)} · ${t("Hore loo bixiyay","Previously paid")}: ${money(prevPaid)} · ${t("Hadhaaga","Remaining")}: ${money(remaining)}</p>
+      <div class="frow"><label>${t("Nooca bixinta","Payment type")}</label>
+        <select id="apPayType">
+          <option value="bank" ${payType==='bank'?'selected':''}>${t("Account-ka ururka","From organization account")}</option>
+          <option value="thirdparty" ${payType==='thirdparty'?'selected':''}>${t("Qof kale oo si toos ah u bixiyay","Paid directly by a third party")}</option>
+        </select>
+      </div>
+      <div class="frow"><label>${t("Lacagta la bixinayo","Amount to pay")}</label><input type="number" step="0.01" min="0.01" max="${remaining.toFixed(2)}" id="apPayAmount" value="${remaining.toFixed(2)}"></div>
+      <div class="frow"><label>${t("Taariikhda","Date")}</label><input type="date" id="apPayDate" value="${todayStr()}"></div>
+      ${payType==="bank" ? `
+        <div class="frow"><label>${t("Account laga bixiyo","Account to pay from")}</label><select id="apPayAccount">${jeAccountOptionsHtml()}</select></div>
+        <div class="frow"><label>${t("Category (Kharashaadka)","Category (Expenses)")}</label>
+          <select id="apPayCategory">
+            <option>Xalane / Diya</option>
+            <option>Dhiig nool</option>
+            <option>Diya wadaag</option>
+            <option>Guno</option>
+          </select>
+        </div>
+      ` : `
+        <div class="frow"><label>${t("Qofka si toos ah u bixiyay","Who paid it directly")}</label><input type="text" id="apPayerName"></div>
+        <div class="frow"><label><input type="checkbox" id="apExpectsReimb"> ${t("Qofkan wuxuu filayaa in loo soo celiyo","This person expects to be reimbursed")}</label></div>
+      `}
+      <div class="actions">
+        <button id="mCancel">${t("Maya","Cancel")}</button>
+        <button class="primary" id="mConfirm">${t("Xaqiiji bixinta","Confirm payment")}</button>
+      </div>
+    `);
+    document.getElementById("mCancel").addEventListener("click", closeModal);
+    document.getElementById("apPayType").addEventListener("change", (e)=>{ payType = e.target.value; render(); });
+    document.getElementById("mConfirm").addEventListener("click", async ()=>{
+      const date = document.getElementById("apPayDate").value;
+      const amount = parseFloat(document.getElementById("apPayAmount").value);
+      if(!date || !amount || amount<=0){ showToast(t("Fadlan buuxi dhammaan xogta si sax ah","Please fill in valid values")); return; }
+      if(amount > remaining + 0.001){ showToast(t("Lacagtan way ka badan tahay hadhaaga bill-ka","This amount is more than what's left owing on this bill")); return; }
+      const payments = materializePayablePayments(p);
+      if(payType==="bank"){
+        const account = document.getElementById("apPayAccount").value;
+        const category = document.getElementById("apPayCategory").value;
+        const disbId = "d"+Date.now()+"_"+Math.random().toString(36).slice(2,7);
+        db.disbursements.push({id:disbId, category, amount, date, recipient:p.vendor, memo:"Bill payment (AP): "+(p.description||p.vendor), account, payableId:p.id});
+        payments.push({id:"app"+Date.now()+"_"+Math.random().toString(36).slice(2,7), date, amount, type:"bank", account, disbId});
+        logActivity("Bixinta bill (AP -> Expense)", `${p.vendor}: ${money(amount)} (${date})`, "direct");
+      } else {
+        const payerName = document.getElementById("apPayerName").value.trim();
+        const expectsReimbursement = document.getElementById("apExpectsReimb").checked;
+        if(!payerName){ showToast(t("Fadlan geli magaca qofka bixiyay","Please enter who paid it")); return; }
+        payments.push({id:"app"+Date.now()+"_"+Math.random().toString(36).slice(2,7), date, amount, type:"thirdparty", payerName, expectsReimbursement});
+        logActivity("Bixin dhinac saddexaad (AP)", `${p.vendor}: ${money(amount)} (${date}) — ${t("wuxuu bixiyay","paid by")} ${payerName}${expectsReimbursement?(' — '+t('wuxuu filayaa dib-u-celin','expects reimbursement')):''}`, "direct");
+        if(expectsReimbursement){
+          db.payables.push({id:"ap"+Date.now()+"_"+Math.random().toString(36).slice(2,7), vendor:payerName, amount, dueDate:"", description:`${t("Dib-u-celin","Reimbursement for")} ${p.vendor}${p.description?(' — '+p.description):''}`, status:"unpaid", createdDate:date, reimbursementFor:p.id});
+        }
+      }
+      const fullySettled = payableIsSettled(p);
+      if(fullySettled){ p.status = "paid"; p.paidDate = date; } else { p.status = "unpaid"; p.paidDate = null; }
+      await saveDb();
+      playEntrySound();
+      closeModal();
+      showToast(fullySettled ? t("Bill-ka waa la bixiyay, wuxuuna hadda ku jiraa Expenses","The bill was paid, and it's now listed under Expenses") : t("Lacag qayb ah ayaa la bixiyay","A partial payment was recorded"));
+      refreshFinancialViews();
+    });
+  };
+  render();
+}
+
+function confirmUndoPayablePayment(p, pm, onDone){
+  const payments = materializePayablePayments(p);
   openModal(`
-    <h3>${t("Bixi bill","Pay bill")} — ${p.vendor}</h3>
-    <div class="frow"><label>${t("Lacagta","Amount")}: ${money(p.amount)}</label></div>
-    <div class="frow"><label>${t("Account laga bixiyo","Account to pay from")}</label><select id="apPayAccount">${jeAccountOptionsHtml()}</select></div>
-    <div class="frow"><label>${t("Category (Kharashaadka)","Category (Expenses)")}</label>
-      <select id="apPayCategory">
-        <option>Xalane / Diya</option>
-        <option>Dhiig nool</option>
-        <option>Diya wadaag</option>
-        <option>Guno</option>
-      </select>
-    </div>
+    <h3>${t("Ma hubtaa","Are you sure")}?</h3>
+    <p class="muted">${t("Ma hubtaa inaad dib u celiso bixintan","Are you sure you want to undo this payment")}: ${p.vendor} — ${money(pm.amount)} (${pm.date})${pm.type==='thirdparty'?(' — '+t('wuxuu bixiyay','paid by')+' '+pm.payerName):''}? ${t("Tani waxay ku darayaan hadhaaga bill-ka.","This adds the amount back to what's still owed on this bill.")}</p>
     <div class="actions">
-      <button id="mCancel">${t("Maya","Cancel")}</button>
-      <button class="primary" id="mConfirm">${t("Xaqiiji bixinta","Confirm payment")}</button>
+      <button id="mCancel">${t("Maya","No")}</button>
+      <button class="ghost-danger" id="mConfirm">${t("Haa, dib u celi","Yes, undo")}</button>
     </div>
   `);
   document.getElementById("mCancel").addEventListener("click", closeModal);
   document.getElementById("mConfirm").addEventListener("click", async ()=>{
-    const account = document.getElementById("apPayAccount").value;
-    const category = document.getElementById("apPayCategory").value;
-    db.disbursements.push({id:"d"+Date.now(), category, amount:p.amount, date:todayStr(), recipient:p.vendor, memo:"Bill payment (AP): "+(p.description||p.vendor), account, payableId:p.id});
-    p.status = "paid";
-    p.paidDate = todayStr();
-    logActivity("Bixinta bill (AP -> Expense)", `${p.vendor}: ${money(p.amount)}`, "direct");
+    p.payments = payments.filter(x=>x.id!==pm.id);
+    if(pm.type==="bank" && pm.disbId){
+      db.disbursements = db.disbursements.filter(x=>x.id!==pm.disbId);
+    }
+    p.status = "unpaid"; p.paidDate = null;
+    logActivity("Dib u celinta bixin (AP undo)", `${p.vendor}: ${money(pm.amount)} (${pm.date})`, "direct");
     await saveDb();
-    playEntrySound();
     closeModal();
-    showToast(t("Bill-ka waa la bixiyay, wuxuuna hadda ku jiraa Expenses","The bill was paid, and it's now listed under Expenses"));
-    refreshFinancialViews();
+    if(onDone) onDone();
   });
 }
 
@@ -6486,11 +6609,22 @@ function buildJournalEntries(){
   // as a real liability and expenses are recognized when billed, not when
   // eventually paid.
   for(const p of db.payables){
-    const linkedDisb = db.disbursements.find(d=>d.payableId===p.id);
-    const category = linkedDisb ? linkedDisb.category : UNCATEGORIZED_AP_EXPENSE;
-    entries.push({date:p.createdDate||todayStr(), desc:`${t("Bill la helay","Bill received")}: ${p.vendor}${p.description?(' — '+p.description):''}`, debit:linkedDisb ? expenseAcctName(category) : category, credit:AP, amount:p.amount, kind:"bill"});
-    if(linkedDisb){
-      entries.push({date:p.paidDate||linkedDisb.date, desc:`${t("Bill la bixiyay","Bill paid")}: ${p.vendor}`, debit:AP, credit:acctName(linkedDisb.account), amount:p.amount, kind:"pmt"});
+    const payments = payablePayments(p);
+    const firstBankPayment = payments.find(pm=>pm.type==="bank");
+    const firstBankDisb = firstBankPayment && db.disbursements.find(d=>d.id===firstBankPayment.disbId);
+    // A payable auto-created as a reimbursement owed to a third party (see
+    // the thirdparty-payment branch below) isn't a NEW expense — its
+    // liability was already recognized when the original bill posted its
+    // own "Bill received" entry, so skip a second one here.
+    if(!p.reimbursementFor){
+      entries.push({date:p.createdDate||todayStr(), desc:`${t("Bill la helay","Bill received")}: ${p.vendor}${p.description?(' — '+p.description):''}`, debit:firstBankDisb ? expenseAcctName(firstBankDisb.category) : UNCATEGORIZED_AP_EXPENSE, credit:AP, amount:p.amount, kind:"bill"});
+    }
+    for(const pm of payments){
+      if(pm.type==="bank"){
+        entries.push({date:pm.date, desc:`${t("Bill la bixiyay","Bill paid")}: ${p.vendor}`, debit:AP, credit:acctName(pm.account), amount:pm.amount, kind:"pmt"});
+      } else {
+        entries.push({date:pm.date, desc:`${t("Bixin dhinac saddexaad","Third-party payment")}: ${p.vendor} — ${pm.payerName}`, debit:AP, credit: pm.expectsReimbursement ? `${AP} (${pm.payerName})` : t("Wax soo gal (ikhtiyaari)","Contribution"), amount:pm.amount, kind:"pmt3p"});
+      }
     }
   }
   for(const d of db.disbursements){
@@ -7898,9 +8032,9 @@ function downloadBackupExcel(){
   ], [18,16,10,12,24,16,30,12,18,12,12,40]);
 
   addSheet("Payables", [
-    ["id","vendor","amount","dueDate","description","status","createdDate","paidDate","memberId"],
-    ...db.payables.map(p=>[p.id, p.vendor, p.amount, p.dueDate||"", p.description||"", p.status, p.createdDate||"", p.paidDate||"", p.memberId||""]),
-  ], [18,24,10,12,24,10,12,12,14]);
+    ["id","vendor","amount","dueDate","description","status","createdDate","paidDate","memberId","paidTotal","remaining","payments"],
+    ...db.payables.map(p=>[p.id, p.vendor, p.amount, p.dueDate||"", p.description||"", p.status, p.createdDate||"", p.paidDate||"", p.memberId||"", payablePaidTotal(p), payableRemaining(p), JSON.stringify(payablePayments(p))]),
+  ], [18,24,10,12,24,10,12,12,14,12,12,40]);
 
   addSheet("Receivables", [
     ["id","memberName","amount","dueDate","description","status","createdDate","paidDate","account","givenAccount","paidTotal","remaining","payments"],

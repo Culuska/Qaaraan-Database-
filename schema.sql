@@ -63,8 +63,15 @@ CREATE TABLE IF NOT EXISTS payables (
   status TEXT DEFAULT 'unpaid',
   created_date TEXT,
   paid_date TEXT,
-  member_id TEXT REFERENCES members(id) ON DELETE SET NULL
+  member_id TEXT REFERENCES members(id) ON DELETE SET NULL,
+  payments JSONB DEFAULT '[]'
 );
+-- Partial-payment history ([{id, date, amount, type:"bank"|"thirdparty",
+-- account, payerName, expectsReimbursement}, ...]) — a "thirdparty" entry
+-- means someone paid the vendor directly on the organization's behalf,
+-- outside its own bank/cash account, so it reduces what's owed without
+-- any disbursement or account-balance effect.
+ALTER TABLE payables ADD COLUMN IF NOT EXISTS payments JSONB DEFAULT '[]';
 
 -- Money the fund owes out TO a member (e.g. an approved loan/advance
 -- request) is just a payable with member_id set instead of NULL — reuses

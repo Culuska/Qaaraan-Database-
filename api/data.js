@@ -84,12 +84,19 @@ async function ensureSchema(client) {
     status TEXT DEFAULT 'unpaid',
     created_date TEXT,
     paid_date TEXT,
-    member_id TEXT REFERENCES members(id) ON DELETE SET NULL
+    member_id TEXT REFERENCES members(id) ON DELETE SET NULL,
+    payments JSONB DEFAULT '[]'
   )`);
   // ADD COLUMN IF NOT EXISTS, not just declared in the CREATE TABLE above,
   // because CREATE TABLE IF NOT EXISTS is a no-op against a payables table
-  // that already exists in production (it predates member_id).
+  // that already exists in production (it predates member_id). payments
+  // holds the partial-payment history ([{id, date, amount, type:"bank"|
+  // "thirdparty", account, payerName, expectsReimbursement}, ...]) — a
+  // "thirdparty" entry means someone paid the vendor directly, outside the
+  // organization's own account, so it reduces what's owed without any
+  // disbursement/account impact.
   await client.query(`ALTER TABLE payables ADD COLUMN IF NOT EXISTS member_id TEXT REFERENCES members(id) ON DELETE SET NULL`);
+  await client.query(`ALTER TABLE payables ADD COLUMN IF NOT EXISTS payments JSONB DEFAULT '[]'`);
   await client.query(`CREATE TABLE IF NOT EXISTS receivables (
     id TEXT PRIMARY KEY,
     member_id TEXT REFERENCES members(id) ON DELETE CASCADE,
@@ -208,7 +215,7 @@ async function loadState(client) {
     payables: payables.rows.map(p => ({
       id: p.id, vendor: p.vendor, amount: Number(p.amount), dueDate: p.due_date,
       description: p.description, status: p.status, createdDate: p.created_date, paidDate: p.paid_date,
-      memberId: p.member_id,
+      memberId: p.member_id, payments: p.payments || [],
     })),
     receivables: receivables.rows.map(r => ({
       id: r.id, memberId: r.member_id, memberName: r.member_name, amount: Number(r.amount), dueDate: r.due_date,
@@ -327,8 +334,8 @@ async function saveState(client, state, expectedVersion) {
     );
     await batchInsert(
       client, 'payables',
-      ['id', 'vendor', 'amount', 'due_date', 'description', 'status', 'created_date', 'paid_date', 'member_id'],
-      (state.payables || []).map(p => [p.id, p.vendor, p.amount, p.dueDate || null, p.description || null, p.status || 'unpaid', p.createdDate || null, p.paidDate || null, p.memberId || null])
+      ['id', 'vendor', 'amount', 'due_date', 'description', 'status', 'created_date', 'paid_date', 'member_id', 'payments'],
+      (state.payables || []).map(p => [p.id, p.vendor, p.amount, p.dueDate || null, p.description || null, p.status || 'unpaid', p.createdDate || null, p.paidDate || null, p.memberId || null, JSON.stringify(p.payments || [])])
     );
     await batchInsert(
       client, 'receivables',

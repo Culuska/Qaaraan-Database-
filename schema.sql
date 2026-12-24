@@ -49,17 +49,22 @@ CREATE TABLE IF NOT EXISTS users (
   phone TEXT,
   email TEXT,
   failed_attempts INT DEFAULT 0,
-  locked_at TEXT
+  locked_at TEXT,
+  session_version INT DEFAULT 0
 );
 -- phone/email: optional, used to automatically WhatsApp (via a tap-to-
 -- send wa.me link) and/or email a person their new password when an
 -- admin resets it. failed_attempts/locked_at: previously tracked only on
 -- the in-memory app state and never actually saved here, so a lockout
--- silently reset on the next page load.
+-- silently reset on the next page load. session_version: bumped on every
+-- password reset so a browser already signed in as that user is forced
+-- back to login instead of staying signed in on the old password forever
+-- (session restore only ever checked the username still existed).
 ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS failed_attempts INT DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS locked_at TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INT DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS accounts (
   id TEXT PRIMARY KEY,

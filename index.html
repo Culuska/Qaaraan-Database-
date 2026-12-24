@@ -605,8 +605,27 @@ const QB_TXN_HISTORY_2026 = {"Abdi Wali Ahmed Abdi":[{"type":"due","date":"2026-
 let currentUser = null;
 let currentUserObj = null;
 
-function saveSession(username){ localStorage.setItem(SESSION_KEY, username); }
+// Stores the session version alongside the username so a refresh can
+// tell a still-valid "remembered" login apart from one whose password
+// has since been changed/reset — without that, resetting someone's
+// password never actually logged out a browser that was already signed
+// in, since a refresh only ever checked that the username still existed,
+// never the password. Old sessions saved before this (a bare username
+// string, no JSON) still parse fine below and are treated as
+// sessionVersion 0, so nobody already logged in gets logged out by this
+// change alone — only a real password change (which bumps the version)
+// does.
+function saveSession(username, sessionVersion){ localStorage.setItem(SESSION_KEY, JSON.stringify({username, sessionVersion: sessionVersion||0})); }
 function clearSession(){ localStorage.removeItem(SESSION_KEY); }
+function readSavedSession(){
+  const raw = localStorage.getItem(SESSION_KEY);
+  if(!raw) return null;
+  try{
+    const parsed = JSON.parse(raw);
+    if(parsed && typeof parsed === "object" && parsed.username) return parsed;
+  }catch(e){ /* fall through to legacy plain-string format */ }
+  return {username: raw, sessionVersion: 0};
+}
 
 function bytesToHex(bytes){ return Array.from(bytes).map(b=>b.toString(16).padStart(2,"0")).join(""); }
 function hexToBytes(hex){ const arr = new Uint8Array(hex.length/2); for(let i=0;i<arr.length;i++) arr[i] = parseInt(hex.substr(i*2,2),16); return arr; }
@@ -1078,6 +1097,7 @@ async function loadDb(){
     if(!u.permissions) u.permissions = {addCustomer:true,collectPayment:true,delete:true,deactivate:true,viewReports:true};
     if(!u.failedAttempts) u.failedAttempts = 0;
     if(u.lockedAt === undefined) u.lockedAt = null;
+    if(!u.sessionVersion) u.sessionVersion = 0;
   }
   for(const m of db.members){
     if(!m.status) m.status = "active";
@@ -7157,7 +7177,7 @@ function renderLoginScreen(){
     user.lockedAt = null;
     if(legacyUpgrade){ user.password = await hashPassword(p); }
     currentUser = user.username; currentUserObj = user;
-    saveSession(user.username);
+    saveSession(user.username, user.sessionVersion);
     logActivity("Login", "", "direct");
     await saveDb();
     showApp();
@@ -7210,14 +7230,15 @@ function renderAuthGate(){
   currentUserObj = null;
   document.getElementById("mobileBottomNav").innerHTML = "";
   if(!db.users || db.users.length === 0){ renderSetupScreen(); return; }
-  const savedUsername = localStorage.getItem(SESSION_KEY);
-  const savedUser = savedUsername ? db.users.find(x=>x.username===savedUsername) : null;
-  if(savedUser){
+  const saved = readSavedSession();
+  const savedUser = saved ? db.users.find(x=>x.username===saved.username) : null;
+  if(savedUser && (savedUser.sessionVersion||0) === (saved.sessionVersion||0)){
     currentUser = savedUser.username;
     currentUserObj = savedUser;
     showApp();
     return;
   }
+  if(saved) clearSession(); // stale (password changed since, or account gone) — don't keep trying
   renderLoginScreen();
 }
 
@@ -7368,6 +7389,12 @@ function openResetPasswordModal(u, returnToUsers){
     u.password = await hashPassword(newPass);
     u.failedAttempts = 0;
     u.lockedAt = null;
+    // Invalidates any browser already signed in as this user (see
+    // readSavedSession()/renderAuthGate()) — otherwise a refresh there
+    // would just stay logged in on the OLD password forever, since session
+    // restore never re-checks the password itself.
+    u.sessionVersion = (u.sessionVersion||0) + 1;
+    if(u.username === currentUser) saveSession(u.username, u.sessionVersion); // keep the admin's own session valid if resetting their own password
     const req = db.passwordResetRequests.find(r=>r.username===u.username && r.status==="pending");
     if(req) req.status = "resolved";
     logActivity("Beddelka password (admin)", u.username, "direct");

@@ -72,7 +72,8 @@ async function ensureSchema(client) {
     phone TEXT,
     email TEXT,
     failed_attempts INT DEFAULT 0,
-    locked_at TEXT
+    locked_at TEXT,
+    session_version INT DEFAULT 0
   )`);
   // ADD COLUMN IF NOT EXISTS too — this table already exists in production
   // without these columns (same reasoning as disbursements.payable_id
@@ -81,11 +82,17 @@ async function ensureSchema(client) {
   // lockout silently reset itself on the next page load; phone/email are
   // new, used to automatically WhatsApp/email a person their new password
   // when an admin resets it, instead of only telling the admin to relay
-  // it manually.
+  // it manually. session_version is bumped every time a password is
+  // reset, so a browser already signed in as that user (session restore
+  // only ever checked the username still existed, never the password)
+  // gets forced back to the login screen instead of staying signed in on
+  // the old password forever — this MUST persist across saves/loads, or
+  // the very next admin reload would silently undo the invalidation.
   await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT`);
   await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT`);
   await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS failed_attempts INT DEFAULT 0`);
   await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS locked_at TEXT`);
+  await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INT DEFAULT 0`);
   await client.query(`CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -240,6 +247,7 @@ async function loadState(client) {
     users: users.rows.map(u => ({
       id: u.id, username: u.username, password: u.password, role: u.role, permissions: u.permissions || {},
       phone: u.phone, email: u.email, failedAttempts: Number(u.failed_attempts) || 0, lockedAt: u.locked_at,
+      sessionVersion: Number(u.session_version) || 0,
     })),
     accounts: accounts.rows.map(a => ({ id: a.id, name: a.name, openingBalance: Number(a.opening_balance) })),
     payables: payables.rows.map(p => ({
@@ -355,8 +363,8 @@ async function saveState(client, state, expectedVersion) {
     );
     await batchInsert(
       client, 'users',
-      ['id', 'username', 'password', 'role', 'permissions', 'phone', 'email', 'failed_attempts', 'locked_at'],
-      (state.users || []).map(u => [u.id, u.username, u.password, u.role || 'staff', JSON.stringify(u.permissions || {}), u.phone || null, u.email || null, u.failedAttempts || 0, u.lockedAt || null])
+      ['id', 'username', 'password', 'role', 'permissions', 'phone', 'email', 'failed_attempts', 'locked_at', 'session_version'],
+      (state.users || []).map(u => [u.id, u.username, u.password, u.role || 'staff', JSON.stringify(u.permissions || {}), u.phone || null, u.email || null, u.failedAttempts || 0, u.lockedAt || null, u.sessionVersion || 0])
     );
     await batchInsert(
       client, 'accounts',

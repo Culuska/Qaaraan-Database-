@@ -4585,9 +4585,11 @@ function renderTabs(){
       ${isAdmin() ? `<button class="gear" id="btnAppSettings" title="Settings"><i class="ti ti-settings"></i></button>` : ""}
     </div>
     <div style="margin:10px 0;">${langToggleHtml()}</div>
+    <button id="btnMyPassword" style="width:100%;margin-bottom:8px;">${t("Beddel Password-kayga","Change My Password")}</button>
     <button class="logout" id="btnLogout">${t("Ka bax","Log out")}</button>
   `;
   document.getElementById("btnLogout").addEventListener("click", doLogout);
+  document.getElementById("btnMyPassword").addEventListener("click", openChangeMyPasswordModal);
   wireLangToggle(footer);
   const settingsBtn = document.getElementById("btnAppSettings");
   if(settingsBtn) settingsBtn.addEventListener("click", openAppSettingsModal);
@@ -7418,6 +7420,47 @@ function openResetPasswordModal(u, returnToUsers){
       renderSummary();
       if(returnToUsers) openManageUsersModal();
     });
+  });
+}
+
+// Self-service: any logged-in user (admin or staff) changing their own
+// password, as opposed to openResetPasswordModal() above which is an
+// admin resetting someone ELSE's. Requires the current password first,
+// since this is reachable from an already-unlocked session (anyone at
+// the keyboard could otherwise change it without knowing it).
+function openChangeMyPasswordModal(){
+  openModal(`
+    <h3>${t("Beddel Password-kayga","Change My Password")}</h3>
+    <div class="frow"><label>${t("Password-ka hadda","Current password")}</label><input type="password" id="cmpCurrent"></div>
+    <div class="frow"><label>${t("Password cusub","New password")}</label><input type="password" id="cmpNew" placeholder="${t('ugu yaraan 4 xaraf','at least 4 characters')}"></div>
+    <div class="frow"><label>${t("Xaqiiji password cusub","Confirm new password")}</label><input type="password" id="cmpConfirm"></div>
+    <div class="actions">
+      <button id="mCancel">${t("Maya","Cancel")}</button>
+      <button class="primary" id="mConfirm">${t("Kaydi","Save")}</button>
+    </div>
+  `);
+  document.getElementById("mCancel").addEventListener("click", closeModal);
+  document.getElementById("mConfirm").addEventListener("click", async ()=>{
+    const current = document.getElementById("cmpCurrent").value;
+    const newPass = document.getElementById("cmpNew").value;
+    const confirm = document.getElementById("cmpConfirm").value;
+    const result = await verifyPassword(current, currentUserObj.password);
+    if(!result.ok){ showToast(t("Password-ka hadda waa khalad","Current password is incorrect")); return; }
+    if(!newPass || newPass.length<4){ showToast(t("Password cusub waa khalad (ugu yaraan 4 xaraf)","New password invalid (at least 4 characters)")); return; }
+    if(newPass !== confirm){ showToast(t("Password-yada cusub ma isku mid aha","New passwords don't match")); return; }
+    currentUserObj.password = await hashPassword(newPass);
+    currentUserObj.failedAttempts = 0;
+    currentUserObj.lockedAt = null;
+    // Bump sessionVersion (invalidates any OTHER device already logged in
+    // as this account — see readSavedSession()/renderAuthGate()), but
+    // immediately re-save THIS session with the new version so the
+    // current tab isn't logged out by its own password change.
+    currentUserObj.sessionVersion = (currentUserObj.sessionVersion||0) + 1;
+    saveSession(currentUserObj.username, currentUserObj.sessionVersion);
+    logActivity("Beddelka password (qofkiisa)", currentUserObj.username, "direct");
+    await saveDb();
+    closeModal();
+    showToast(t("Password-kaaga waa la beddelay","Your password was changed"));
   });
 }
 

@@ -186,12 +186,16 @@
   @media (min-width:769px){
     #mobileBackBtn{display:none;}
   }
-  .auth-split{min-height:100vh;display:grid;grid-template-columns:1fr 1.05fr;}
-  .auth-side{display:flex;align-items:center;justify-content:center;padding:40px 56px;background:#fff;}
-  .auth-brand{display:flex;align-items:center;gap:10px;margin-bottom:56px;}
-  .auth-brand svg{width:34px;height:34px;flex-shrink:0;}
-  .auth-brand .word-main{font-size:20px;font-weight:800;color:var(--ink);letter-spacing:.03em;}
-  .auth-brand .word-sub{font-size:11px;font-weight:600;color:var(--ink-2);letter-spacing:.14em;text-transform:uppercase;margin-top:1px;}
+  /* Halane brand colors for the login/setup screens: navy + red, matching
+     the organization's real logo, replacing the earlier generic blue
+     theme. Scoped locally (not on :root) so the rest of the app keeps its
+     own green accent theme untouched. */
+  .auth-split{min-height:100vh;display:grid;grid-template-columns:1.05fr 1fr;background:linear-gradient(160deg,#EAF3FF 0%,#D7E9FF 55%,#EAF3FF 100%);}
+  .auth-side{display:flex;align-items:center;justify-content:center;padding:40px 56px;}
+  .auth-brand{display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:24px;}
+  .auth-brand svg{width:48px;height:48px;flex-shrink:0;}
+  .auth-brand .word-main{font-size:19px;font-weight:800;color:#0F2A44;letter-spacing:.02em;line-height:1.15;}
+  .auth-brand .word-sub{font-size:14px;font-weight:800;color:#C8202F;letter-spacing:.02em;line-height:1.15;margin-top:0;}
   .auth-wrap{position:relative;max-width:380px;width:100%;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:28px;box-shadow:0 16px 40px rgba(38,37,31,.08);overflow:hidden;}
   .auth-wrap::before{content:"";position:absolute;top:0;left:0;right:0;height:4px;background:var(--accent);}
   .auth-wrap h2{font-size:19px;margin:0 0 6px;text-align:center;}
@@ -201,27 +205,59 @@
   .auth-wrap .input-icon{position:relative;}
   .auth-wrap .input-icon i{position:absolute;left:14px;top:50%;transform:translateY(-50%);color:var(--ink-3);font-size:16px;pointer-events:none;}
   .auth-wrap .input-icon input{padding-left:38px;border-radius:24px;}
+  .auth-wrap .input-icon input.pw-field{padding-right:40px;}
+  .auth-wrap .input-icon .pw-toggle{position:absolute;right:4px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:var(--ink-3);padding:8px;display:flex;align-items:center;justify-content:center;}
+  .auth-wrap .input-icon .pw-toggle:hover{color:var(--ink);}
   .auth-wrap .err{color:var(--danger-ink);font-size:12px;margin-bottom:10px;min-height:16px;}
   .auth-wrap button.primary{width:100%;padding:12px;margin-top:6px;font-size:14px;border-radius:24px;}
-  /* Auth screens (login/setup) use a flattened card + blue accent, matching the
+  /* Auth screens (login/setup) use a flattened navy/red card, matching the
      reference design — scoped to .auth-side so the standalone public
      member-view page (which also reuses .auth-wrap) keeps its normal card look. */
-  .auth-side .auth-wrap{border:none;box-shadow:none;background:transparent;padding:0;overflow:visible;max-width:400px;}
+  .auth-side .auth-wrap{border:none;box-shadow:0 30px 70px -24px rgba(15,42,68,.3);background:#fff;border-radius:22px;padding:40px 36px;overflow:hidden;max-width:420px;}
   .auth-side .auth-wrap::before{display:none;}
-  .auth-side .auth-wrap h2{font-size:26px;font-weight:700;}
-  .auth-side .auth-wrap .sub{font-size:13px;margin-bottom:28px;}
-  .auth-side .auth-wrap .input-icon input{height:48px;border-radius:26px;border:1.5px solid #E3E8F0;padding-left:44px;}
-  .auth-side .auth-wrap .input-icon input:focus{border-color:#2F6FED;box-shadow:0 0 0 3px rgba(47,111,237,.12);}
+  .auth-side .auth-wrap h2{font-size:26px;font-weight:800;color:#0F2A44;}
+  .auth-side .auth-wrap .sub{font-size:13px;margin-bottom:22px;}
+  .auth-side .auth-wrap .input-icon input{height:48px;border-radius:12px;border:1.5px solid #E3E8F0;padding-left:44px;}
+  .auth-side .auth-wrap .input-icon input:focus{border-color:#17407A;box-shadow:0 0 0 3px rgba(15,42,68,.12);}
   .auth-side .auth-wrap .input-icon i{left:18px;}
-  .auth-side .auth-wrap button.primary{height:48px;border-radius:26px;font-size:15px;font-weight:600;background:#2F6FED;margin-top:10px;}
-  .auth-side .auth-wrap button.primary:hover{background:#2158C9;}
-  .auth-illustration{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;background:linear-gradient(160deg,#EAF2FF 0%,#DCEBFF 50%,#CFE3FF 100%);}
-  .auth-illustration::before,.auth-illustration::after{content:"";position:absolute;border-radius:50%;background:rgba(255,255,255,.5);}
-  .auth-illustration::before{width:420px;height:420px;top:-140px;right:-120px;}
-  .auth-illustration::after{width:280px;height:280px;bottom:-100px;left:-60px;background:rgba(255,255,255,.35);}
-  .auth-illustration svg{width:62%;max-width:320px;height:auto;position:relative;z-index:1;filter:drop-shadow(0 24px 40px rgba(30,70,160,.25));}
+  .auth-side .auth-wrap button.primary{height:50px;border-radius:12px;font-size:15px;font-weight:700;background:#0F2A44;margin-top:4px;}
+  .auth-side .auth-wrap button.primary:hover{background:#17407A;}
+  .auth-row-between{display:flex;align-items:center;justify-content:space-between;margin:-4px 0 16px;flex-wrap:wrap;gap:8px;}
+  .remember-me{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-2);cursor:pointer;margin:0;font-weight:400;}
+  .remember-me input{margin:0;}
+  .auth-divider{display:flex;align-items:center;gap:10px;margin:18px 0;font-size:11px;color:var(--ink-3);text-transform:uppercase;letter-spacing:.08em;}
+  .auth-divider::before,.auth-divider::after{content:"";flex:1;height:1px;background:var(--line);}
+  .auth-secondary-btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;box-sizing:border-box;padding:12px;border:1.5px solid #0F2A44;border-radius:12px;color:#0F2A44;font-weight:600;font-size:14px;text-decoration:none;}
+  .auth-secondary-btn:hover{background:#0F2A44;color:#fff;}
+  .auth-security-note{display:flex;align-items:flex-start;gap:8px;background:#EAF3FF;color:#17407A;font-size:12px;border-radius:10px;padding:10px 12px;margin-top:16px;line-height:1.4;}
+  .auth-security-note i{flex-shrink:0;margin-top:1px;}
+  /* Hero/marketing side (left column): brand lockup + tagline + feature
+     icons on top, a CSS/SVG skyline + wave divider + checklist pinned to
+     the bottom — no external photo, everything drawn inline. */
+  .auth-illustration{position:relative;overflow:hidden;display:flex;flex-direction:column;}
+  .auth-illustration::before,.auth-illustration::after{content:"";position:absolute;border-radius:50%;background:rgba(255,255,255,.55);}
+  .auth-illustration::before{width:360px;height:360px;top:-120px;right:-80px;}
+  .auth-illustration::after{width:240px;height:240px;bottom:160px;left:-70px;background:rgba(255,255,255,.35);}
+  .auth-hero{position:relative;z-index:1;flex:1;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;padding:48px 56px 32px;gap:10px;}
+  .hero-logo{display:flex;align-items:center;gap:10px;margin-bottom:4px;}
+  .hero-logo-mark{width:52px;height:52px;flex-shrink:0;}
+  .hero-word-main{font-size:18px;font-weight:800;color:#0F2A44;letter-spacing:.02em;line-height:1.1;}
+  .hero-word-sub{font-size:15px;font-weight:800;color:#C8202F;letter-spacing:.02em;line-height:1.1;}
+  .hero-title{font-size:44px;font-weight:800;color:#0F2A44;line-height:1.05;margin-top:2px;}
+  .hero-subtitle{font-size:15px;font-weight:700;color:#0F2A44;opacity:.75;max-width:420px;}
+  .hero-squiggle{width:200px;height:14px;margin:0;}
+  .hero-tagline{font-size:16px;font-style:italic;font-weight:600;color:#17407A;}
+  .hero-features{display:flex;gap:20px;flex-wrap:wrap;margin-top:8px;}
+  .hero-feature{display:flex;flex-direction:column;align-items:center;gap:8px;font-size:12px;font-weight:700;color:#0F2A44;width:76px;text-align:center;}
+  .hf-icon{width:50px;height:50px;border-radius:50%;border:2px solid #0F2A44;display:flex;align-items:center;justify-content:center;color:#0F2A44;font-size:20px;background:rgba(255,255,255,.55);flex-shrink:0;}
+  .auth-hero-base{position:relative;z-index:1;}
+  .auth-skyline{display:block;width:100%;height:80px;}
+  .auth-wave{display:block;width:100%;height:36px;margin-top:-2px;}
+  .hero-checklist{background:#0F2A44;padding:16px 56px 20px;display:flex;flex-direction:column;gap:7px;margin-top:-1px;}
+  .hero-checklist div{display:flex;align-items:center;gap:8px;color:#fff;font-size:13px;font-weight:600;}
+  .hero-checklist i{color:#C8202F;font-size:16px;flex-shrink:0;}
   .auth-switch{margin-top:14px;font-size:12px;color:var(--ink-2);text-align:center;}
-  .auth-switch a{color:#2F6FED;cursor:pointer;text-decoration:underline;}
+  .auth-switch a{color:#0F2A44;cursor:pointer;text-decoration:underline;}
   @media (max-width:860px){
     .auth-split{grid-template-columns:1fr;min-height:0;}
     .auth-illustration{display:none;}
@@ -698,6 +734,17 @@ function langToggleHtml(){
 function wireLangToggle(root){
   root.querySelectorAll("[data-lang]").forEach(btn=>{
     btn.addEventListener("click", ()=>setLang(btn.dataset.lang));
+  });
+}
+// Eye icon that toggles a password field between masked/plain text.
+function wirePasswordToggle(inputId, btnId){
+  const input = document.getElementById(inputId);
+  const btn = document.getElementById(btnId);
+  if(!input || !btn) return;
+  btn.addEventListener("click", ()=>{
+    const showing = input.type === "text";
+    input.type = showing ? "password" : "text";
+    btn.querySelector("i").className = showing ? "ti ti-eye" : "ti ti-eye-off";
   });
 }
 
@@ -7064,45 +7111,75 @@ document.getElementById("disbForm").addEventListener("submit", async (e)=>{
 function authBrandHtml(){
   return `
     <div class="auth-brand">
-      <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+      <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
         <rect width="100" height="100" rx="20" fill="#0F2A44"/>
-        <text x="50" y="71" font-family="Arial, Helvetica, sans-serif" font-size="60" font-weight="800" fill="#FFFFFF" text-anchor="middle">H</text>
+        <path d="M18 70 C 35 85, 65 85, 82 70" fill="none" stroke="#C8202F" stroke-width="7" stroke-linecap="round"/>
+        <text x="50" y="60" font-family="Arial, Helvetica, sans-serif" font-size="52" font-weight="800" fill="#FFFFFF" text-anchor="middle">H</text>
       </svg>
       <div>
         <div class="word-main">HALANE</div>
-        <div class="word-sub">Insurance</div>
+        <div class="word-sub">${t("Insurance","Insurance")}</div>
       </div>
     </div>
   `;
 }
 
+// Marketing/hero side of the login & setup screens — drawn entirely with
+// CSS and inline SVG (brand lockup, skyline silhouette, wave divider,
+// checklist), deliberately with no external photo/image file.
 function authIllustrationHtml(){
   return `
     <div class="auth-illustration">
-      <svg viewBox="0 0 400 400" xmlns="http://www.w3.org/2000/svg">
-        <polygon points="70,90 130,50 350,50 290,90" fill="#5C8FE8"/>
-        <polygon points="290,90 350,50 350,270 290,310" fill="#1D4693"/>
-        <rect x="70" y="90" width="220" height="220" rx="24" fill="#2E63C7"/>
-        <rect x="92" y="112" width="10" height="176" rx="5" fill="#4C7FDE" opacity="0.5"/>
-        <circle cx="180" cy="200" r="62" fill="#7EE6CF"/>
-        <circle cx="180" cy="200" r="62" fill="none" stroke="#4FBFA6" stroke-width="6"/>
-        <circle cx="180" cy="200" r="40" fill="#5DD1B7"/>
-        <g fill="#EAFBF6">
-          <circle cx="180" cy="138" r="6"/>
-          <circle cx="223" cy="157" r="6"/>
-          <circle cx="242" cy="200" r="6"/>
-          <circle cx="223" cy="243" r="6"/>
-          <circle cx="180" cy="262" r="6"/>
-          <circle cx="137" cy="243" r="6"/>
-          <circle cx="118" cy="200" r="6"/>
-          <circle cx="137" cy="157" r="6"/>
-        </g>
-        <g transform="rotate(-28 180 200)">
-          <rect x="115" y="192" width="130" height="16" rx="8" fill="#E8ECF3" stroke="#B9C2D0" stroke-width="2"/>
-        </g>
-        <circle cx="180" cy="200" r="11" fill="#C7D0DE"/>
-        <circle cx="180" cy="200" r="11" fill="none" stroke="#9AA6B8" stroke-width="2"/>
-      </svg>
+      <div class="auth-hero">
+        <div class="hero-logo">
+          <svg class="hero-logo-mark" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <text x="60" y="84" font-family="Arial, Helvetica, sans-serif" font-size="92" font-weight="800" fill="#0F2A44" text-anchor="middle">H</text>
+            <path d="M14 100 C 45 122, 75 122, 106 100" fill="none" stroke="#C8202F" stroke-width="9" stroke-linecap="round"/>
+          </svg>
+          <div>
+            <div class="hero-word-main">HALANE</div>
+            <div class="hero-word-sub">${t("Insurance","Insurance")}</div>
+          </div>
+        </div>
+        <div class="hero-title">Qaaraan</div>
+        <div class="hero-subtitle">${t("Maareynta Qoondada Bille-yada iyo Maaliyadda","Monthly Contributions & Financial Management")}</div>
+        <svg class="hero-squiggle" viewBox="0 0 300 20" aria-hidden="true"><path d="M4,14 C80,2 220,2 296,14" fill="none" stroke="#C8202F" stroke-width="4" stroke-linecap="round"/></svg>
+        <div class="hero-tagline">${t("Si wada jir ah ayaynu u dhisnaa mustaqbal adag","Together We Build a Stronger Future")}</div>
+        <div class="hero-features">
+          <div class="hero-feature"><span class="hf-icon"><i class="ti ti-users-group"></i></span><span>${t("Qoondada","Contributions")}</span></div>
+          <div class="hero-feature"><span class="hf-icon"><i class="ti ti-receipt-2"></i></span><span>${t("Kharashyada","Expenses")}</span></div>
+          <div class="hero-feature"><span class="hf-icon"><i class="ti ti-chart-line"></i></span><span>${t("Warbixino","Reports")}</span></div>
+          <div class="hero-feature"><span class="hf-icon"><i class="ti ti-shield-check"></i></span><span>${t("Daahfurnaan","Transparency")}</span></div>
+        </div>
+      </div>
+      <div class="auth-hero-base">
+        <svg class="auth-skyline" viewBox="0 0 400 100" preserveAspectRatio="none" aria-hidden="true">
+          <rect x="0" y="52" width="26" height="48" fill="#0F2A44" opacity="0.35"/>
+          <rect x="30" y="38" width="20" height="62" fill="#0F2A44" opacity="0.3"/>
+          <rect x="54" y="60" width="30" height="40" fill="#0F2A44" opacity="0.4"/>
+          <rect x="90" y="44" width="18" height="56" fill="#0F2A44" opacity="0.3"/>
+          <rect x="112" y="64" width="24" height="36" fill="#0F2A44" opacity="0.38"/>
+          <rect x="176" y="46" width="48" height="54" fill="#0F2A44" opacity="0.46"/>
+          <polygon points="176,46 200,20 224,46" fill="#0F2A44" opacity="0.46"/>
+          <rect x="196" y="4" width="8" height="42" fill="#0F2A44" opacity="0.5"/>
+          <circle cx="200" cy="2" r="6" fill="#0F2A44" opacity="0.5"/>
+          <rect x="240" y="58" width="22" height="42" fill="#0F2A44" opacity="0.34"/>
+          <rect x="266" y="40" width="20" height="60" fill="#0F2A44" opacity="0.3"/>
+          <rect x="290" y="62" width="30" height="38" fill="#0F2A44" opacity="0.4"/>
+          <rect x="326" y="48" width="18" height="52" fill="#0F2A44" opacity="0.3"/>
+          <rect x="348" y="66" width="26" height="34" fill="#0F2A44" opacity="0.38"/>
+          <rect x="378" y="50" width="22" height="50" fill="#0F2A44" opacity="0.34"/>
+        </svg>
+        <svg class="auth-wave" viewBox="0 0 400 60" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M0,30 C100,2 300,54 400,22 L400,60 L0,60 Z" fill="#0F2A44"></path>
+          <path d="M0,30 C100,2 300,54 400,22" fill="none" stroke="#C8202F" stroke-width="4"></path>
+        </svg>
+        <div class="hero-checklist">
+          <div><i class="ti ti-circle-check"></i> ${t("Ammaan & La isku halleyn karo","Secure & Reliable")}</div>
+          <div><i class="ti ti-circle-check"></i> ${t("Diiwaanno Daahfuran","Transparent Records")}</div>
+          <div><i class="ti ti-circle-check"></i> ${t("Xakamayn Maaliyadeed oo Fiican","Better Financial Control")}</div>
+        </div>
+      </div>
     </div>
   `;
 }
@@ -7120,7 +7197,7 @@ function renderSetupScreen(){
           <div class="sub">${t('Weli ma jiraan users. Account-kan wuxuu noqon doonaa <b>admin</b> — wuxuu awood u yeelan doonaa inuu maamulo dhammaan xubnaha, users-ka, iyo codsiyada.','No users exist yet. This account will be an <b>admin</b> — able to manage all members, users, and requests.')}</div>
           <div class="err" id="authErr"></div>
           <div class="frow"><label>${t("Username","Username")}</label><div class="input-icon"><i class="ti ti-user"></i><input type="text" id="setupUser" value="Osman" placeholder="${t('tusaale: Osman','e.g. Osman')}"></div></div>
-          <div class="frow"><label>${t("Password","Password")}</label><div class="input-icon"><i class="ti ti-lock"></i><input type="password" id="setupPass" placeholder="${t('ugu yaraan 4 xaraf','at least 4 characters')}"></div></div>
+          <div class="frow"><label>${t("Password","Password")}</label><div class="input-icon"><i class="ti ti-lock"></i><input type="password" id="setupPass" class="pw-field" placeholder="${t('ugu yaraan 4 xaraf','at least 4 characters')}"><button type="button" class="pw-toggle" id="setupPassToggle" aria-label="${t('Muuji/qari password','Show/hide password')}"><i class="ti ti-eye"></i></button></div></div>
           <button class="primary" id="setupBtn">${t("Gal","Login")}</button>
         </div>
       </div>
@@ -7128,6 +7205,7 @@ function renderSetupScreen(){
     </div>
   `;
   wireLangToggle(root);
+  wirePasswordToggle("setupPass", "setupPassToggle");
   document.getElementById("setupBtn").addEventListener("click", async ()=>{
     const u = document.getElementById("setupUser").value.trim();
     const p = document.getElementById("setupPass").value;
@@ -7156,15 +7234,24 @@ function renderLoginScreen(){
           <div class="sub">${t("Fadlan geli username iyo password-kaaga.","Please enter your username and password.")}</div>
           <div class="err" id="authErr"></div>
           <div class="frow"><label>${t("Username","Username")}</label><div class="input-icon"><i class="ti ti-user"></i><input type="text" id="loginUser" placeholder="username"></div></div>
-          <div class="frow"><label>${t("Password","Password")}</label><div class="input-icon"><i class="ti ti-lock"></i><input type="password" id="loginPass" placeholder="password"></div></div>
-          <button class="primary" id="loginBtn">${t("Gal","Log in")}</button>
-          <div class="auth-switch"><a id="forgotPasswordLink">${t("Ma illowday password-kaaga?","Forgot your password?")}</a></div>
+          <div class="frow"><label>${t("Password","Password")}</label><div class="input-icon"><i class="ti ti-lock"></i><input type="password" id="loginPass" class="pw-field" placeholder="password"><button type="button" class="pw-toggle" id="loginPassToggle" aria-label="${t('Muuji/qari password','Show/hide password')}"><i class="ti ti-eye"></i></button></div></div>
+          <div class="auth-row-between">
+            <label class="remember-me"><input type="checkbox" id="rememberMe" checked> ${t("I xasuuso","Remember me")}</label>
+            <a id="forgotPasswordLink">${t("Ma illowday password-kaaga?","Forgot password?")}</a>
+          </div>
+          <button class="primary" id="loginBtn">${t("Gal","Sign In")}</button>
+          ${(db.settings && db.settings.adminPhone) ? `
+          <div class="auth-divider"><span>${t("AMA","OR")}</span></div>
+          <a class="auth-secondary-btn" id="contactAdminBtn" href="${waLinkForAdmin(t('Salaan, waxaan rabaa caawimaad ku saabsan gelitaanka Qaaraan.','Hello, I need help logging into Qaaraan.'))}" target="_blank" rel="noopener"><i class="ti ti-headset"></i> ${t("La Xidhiidh Maamulaha","Contact Administrator")}</a>
+          ` : ''}
+          <div class="auth-security-note"><i class="ti ti-shield-check"></i> ${t("Xogtaada waa la ilaaliyaa, waxaana la isticmaalaa tillaabooyin sal ku ah amniga.","Your data is secure and protected with industry best practices.")}</div>
         </div>
       </div>
       ${authIllustrationHtml()}
     </div>
   `;
   wireLangToggle(root);
+  wirePasswordToggle("loginPass", "loginPassToggle");
   document.getElementById("forgotPasswordLink").addEventListener("click", openForgotPasswordModal);
   const doLogin = async ()=>{
     const u = document.getElementById("loginUser").value.trim();

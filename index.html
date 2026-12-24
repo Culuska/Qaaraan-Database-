@@ -654,14 +654,15 @@ let currentTab = "members";
 let sidebarGroupsExpanded = {entry:false, report:false};
 let disbCatFilter = "all";
 let disbRecipientFilter = null;
-const PERM_KEYS = ["addCustomer","collectPayment","delete","deactivate","viewReports"];
+const PERM_KEYS = ["addCustomer","collectPayment","delete","deactivate","viewReports","manageFinancials"];
 function permLabel(key){
   const labels = {
     addCustomer: t("Ku darid xubin cusub","Add new member"),
-    collectPayment: t("Lacag qabasho (payments, kharashaad, cafinaad)","Collect payments (payments, expenses, write-offs)"),
+    collectPayment: t("Lacag qabasho xubnaha (Invoice, Receipt)","Collect member payments (Invoice, Receipt)"),
     delete: t("Tirtirid xubin","Delete member"),
     deactivate: t("De-activate / Activate xubin","Deactivate / activate member"),
-    viewReports: t("Arkid reports (summary, groups, exports)","View reports (summary, groups, exports)")
+    viewReports: t("Arkid reports xubnaha (Members Report, Bad Debt Report, Batch Invoicing)","View member reports (Members Report, Bad Debt Report, Batch Invoicing)"),
+    manageFinancials: t("Maamulida Accounts/Financials (Kharashaadka Bulshada, Deyn Bixin, Bills, Accounts, Financials)","Manage Accounts/Financials (Community Expenses, Give Loan, Bills, Accounts, Financials)"),
   };
   return labels[key];
 }
@@ -2733,7 +2734,7 @@ function renderDetail(){
       })()}
 
       ${(()=>{
-        if(!hasPerm("viewReports")) return '';
+        if(!hasPerm("manageFinancials")) return '';
         const dbk = memberDisbursementBreakdown(m);
         if(dbk.total <= 0) return '';
         return `<div class="months-compare" style="cursor:pointer;" id="disbBreakdownBox">
@@ -3698,7 +3699,11 @@ const JE_BADDEBT_LABEL = t("Kharashka Deynta la Cafiyay","Bad Debt Expense");
 let jeState = {};
 
 function openNewJournalEntryModal(initialType){
-  if(!hasPerm("collectPayment")){
+  // Shared modal for both member-facing entries (invoice/payment=member
+  // receipt) and organization-facing entries (expense/writeoff) — the
+  // permission needed differs by type, not by the modal itself.
+  const needsFinancials = (initialType === "expense" || initialType === "writeoff");
+  if(!hasPerm(needsFinancials ? "manageFinancials" : "collectPayment")){
     showToast(t("Uma haysatid ogolaansho falkan.","You don't have permission for this action."));
     return;
   }
@@ -3871,7 +3876,7 @@ function wireJournalEntryModal(){
 }
 
 function updateDisbFormVisibility(){
-  const canPay = hasPerm("collectPayment");
+  const canPay = hasPerm("manageFinancials");
   const form = document.getElementById("disbForm");
   const notice = document.getElementById("disbNoPerm");
   if(form) form.style.display = canPay ? "" : "none";
@@ -3985,7 +3990,7 @@ function exportCategoryPdf(){
 // specific row in the Disbursements tab — lets staff jump straight to
 // "find the expense, then refund it" without first navigating there.
 function openRefundExpenseEntryModal(){
-  if(!hasPerm("collectPayment")){
+  if(!hasPerm("manageFinancials")){
     showToast(t("Uma haysatid ogolaansho falkan.","You don't have permission for this action."));
     return;
   }
@@ -4077,12 +4082,27 @@ function confirmUndoDisbursementRefund(d, rf, onDone){
 }
 
 function renderDisbursements(){
+  // Whole-tab guard: this view is only in buildNavGroups() under
+  // manageFinancials, but it's also reachable via a member's community-
+  // expense drill-down link, so block the content here too (defense in
+  // depth) rather than relying solely on the nav item being hidden.
+  if(!hasPerm("manageFinancials")){
+    document.getElementById("disbSummary").innerHTML = "";
+    document.getElementById("disbMonthly").innerHTML = "";
+    document.getElementById("disbByPerson").innerHTML = "";
+    document.getElementById("disbList").innerHTML = `<div class="empty">${t("Uma haysatid ogolaansho arrintan.","You don't have permission for this.")}</div>`;
+    document.getElementById("disbFoot").textContent = "";
+    document.getElementById("btnDisbExportPdf").style.display = "none";
+    document.getElementById("btnDisbExportXlsx").style.display = "none";
+    document.getElementById("disbCatPdfWrap").style.display = "none";
+    return;
+  }
   const acctSel = document.getElementById("disbAccount");
   if(acctSel) acctSel.innerHTML = db.accounts.map(a=>`<option value="${a.id}">${a.name}</option>`).join("");
-  document.getElementById("btnDisbExportPdf").style.display = hasPerm("viewReports") ? "" : "none";
-  document.getElementById("btnDisbExportXlsx").style.display = hasPerm("viewReports") ? "" : "none";
+  document.getElementById("btnDisbExportPdf").style.display = "";
+  document.getElementById("btnDisbExportXlsx").style.display = "";
   document.querySelectorAll("#disbCatFilters [data-catfilter]").forEach(b=>b.classList.toggle("on", b.dataset.catfilter===disbCatFilter));
-  document.getElementById("disbCatPdfWrap").style.display = (hasPerm("viewReports") && disbCatFilter !== "all") ? "" : "none";
+  document.getElementById("disbCatPdfWrap").style.display = (disbCatFilter !== "all") ? "" : "none";
 
   const totalsByCat = {};
   let total = 0;
@@ -4091,20 +4111,16 @@ function renderDisbursements(){
     totalsByCat[d.category] = (totalsByCat[d.category]||0) + net;
     total += net;
   }
-  if(hasPerm("viewReports")){
-    document.getElementById("disbSummary").innerHTML = Object.entries(totalsByCat).map(([cat,amt])=>`
+  document.getElementById("disbSummary").innerHTML = Object.entries(totalsByCat).map(([cat,amt])=>`
       <div class="card"><div class="lbl">${cat}</div><div class="val neg">${money(amt)}</div></div>
     `).join("") + `<div class="card"><div class="lbl">${t("Wadarta guud","Grand total")}</div><div class="val neg">${money(total)}</div></div>`;
-  } else {
-    document.getElementById("disbSummary").innerHTML = "";
-  }
 
   const filtered = db.disbursements.filter(d=>categoryMatchesFilter(d.category, disbCatFilter));
 
   // Monthly breakdown for the active filter (skip for "all")
   const monthlyEl = document.getElementById("disbMonthly");
   const personEl = document.getElementById("disbByPerson");
-  if(disbCatFilter === "all" || !hasPerm("viewReports")){
+  if(disbCatFilter === "all"){
     monthlyEl.innerHTML = "";
     personEl.innerHTML = "";
     disbRecipientFilter = null;
@@ -4152,7 +4168,7 @@ function renderDisbursements(){
   }
 
   const canDel = hasPerm("delete");
-  const canManage = hasPerm("collectPayment");
+  const canManage = hasPerm("manageFinancials");
   const acctLabel = (id)=>(db.accounts.find(a=>a.id===id)||{}).name || id || "";
   const listSource = disbRecipientFilter ? filtered.filter(d=>((d.recipient||"").trim()||t("(Aan la sheegin)","(Not specified)"))===disbRecipientFilter) : filtered;
   const sorted = [...listSource].sort((a,b)=>b.date.localeCompare(a.date));
@@ -4449,11 +4465,19 @@ function buildNavGroups(){
   ];
   // "Entry" group: quick actions that create a single transaction, grouped
   // together so staff don't have to hunt for them among the report/view tabs.
+  // Entry actions split by what they actually touch: Invoice/Receipt are
+  // plain member-dues collection (collectPayment); everything that moves
+  // money through a bank/cash account, gives/forgives a loan or bill, or
+  // pays out an expense needs the separate manageFinancials permission —
+  // a staff member can be trusted to collect members' dues without also
+  // being able to touch the organization's accounts, loans, or bills.
   const entryTabs = [];
   if(hasPerm("collectPayment")){
     entryTabs.push({id:"invoice-action", label:t("Invoice","Invoice"), icon:"ti-file-invoice", action:"invoice"});
     entryTabs.push({id:"receipt-action", label:t("Rasiid","Receipt"), icon:"ti-receipt", action:"receipt"});
-    entryTabs.push({id:"payment-action", label:t("Lacag-bixin","Payment"), icon:"ti-cash", action:"payment"});
+  }
+  if(hasPerm("manageFinancials")){
+    entryTabs.push({id:"payment-action", label:t("Lacag-bixin (Kharash)","Payment (Expense)"), icon:"ti-cash", action:"payment"});
     entryTabs.push({id:"baddebt-action", label:t("Deyn Xun (Bad Debt)","Bad Debt"), icon:"ti-file-off", action:"baddebt"});
     entryTabs.push({id:"giveloan-action", label:t("Deyn Bixin","Give Loan"), icon:"ti-wallet", action:"giveloan"});
     entryTabs.push({id:"chargemember-action", label:t("Codsi Xubin","Charge Member"), icon:"ti-cash-banknote", action:"chargemember"});
@@ -4461,23 +4485,30 @@ function buildNavGroups(){
     entryTabs.push({id:"refundexpense-action", label:t("Dib-u-celin Kharash","Refund Expense"), icon:"ti-receipt-refund", action:"refundexpense"});
   }
   // "Report" group: read-only exports/lookups, separate from the Entry
-  // actions above.
+  // actions above. Member-centric reports (their payment history, bad
+  // debt, batch-printed invoices) stay under viewReports; anything about
+  // the organization's own bank accounts moves to manageFinancials.
   const reportTabs = [];
   if(hasPerm("viewReports")){
     reportTabs.push({id:"membersreport-action", label:t("Warbixinta Xubnaha","Members Report"), icon:"ti-file-report", action:"membersreport"});
-    reportTabs.push({id:"acctreport-action", label:t("Faahfaahinta Balance-ka Accounts","Account Balance Details"), icon:"ti-building-bank", action:"acctreport"});
-    reportTabs.push({id:"balancesheet-action", label:t("Xaaladda Maaliyadeed","Balance Sheet"), icon:"ti-report-money", action:"balancesheet"});
     reportTabs.push({id:"baddebtreport-action", label:t("Warbixinta Deynta Xun","Bad Debt Report"), icon:"ti-file-x", action:"baddebtreport"});
     reportTabs.push({id:"batchinvoice-action", label:t("Invoice Wadajir ah","Batch Invoicing"), icon:"ti-files", action:"batchinvoice"});
-    // These two are real views (financialView/accountsView), not one-off
-    // report actions — they existed in the code (and accountsView still
-    // had its own working Add Account button) but were never actually
-    // added to this nav list, so there was never a way to click into them
-    // at all. navBtn/switchTab already handle plain view tabs like these
-    // fine (same shape as "dashboard"/"members" above); they just needed
-    // to be in this array.
+  }
+  if(hasPerm("manageFinancials")){
+    reportTabs.push({id:"acctreport-action", label:t("Faahfaahinta Balance-ka Accounts","Account Balance Details"), icon:"ti-building-bank", action:"acctreport"});
+    reportTabs.push({id:"balancesheet-action", label:t("Xaaladda Maaliyadeed","Balance Sheet"), icon:"ti-report-money", action:"balancesheet"});
+    // These are real views (financialView/accountsView/disbView), not
+    // one-off report actions — financial/accounts existed in the code
+    // (and accountsView still had its own working Add Account button) but
+    // were never actually added to this nav list, so there was never a
+    // way to click into them at all; disb (Community Expenses) has the
+    // same gap, only ever reachable via a member's disbursement-breakdown
+    // drill-down. navBtn/switchTab already handle plain view tabs like
+    // these fine (same shape as "dashboard"/"members" above); they just
+    // needed to be in this array.
     reportTabs.push({id:"financial", label:t("Xisaabaadka Guud","Financials"), icon:"ti-report-money"});
     reportTabs.push({id:"accounts", label:t("Konoonyada","Accounts"), icon:"ti-building-bank"});
+    reportTabs.push({id:"disb", label:t("Kharashaadka Bulshada","Community Expenses"), icon:"ti-receipt-2"});
   }
   if(hasPerm("viewReports")){
     tabs.push({id:"forecast-action", label:t("Saadaasha Billaha","Monthly Forecast"), icon:"ti-chart-line", action:"forecast"});
@@ -4822,7 +4853,7 @@ function accountLedgerFor(accId){
 let acctBalModalState = {view:"list"};
 
 function openAccountBalanceReportModal(){
-  if(!hasPerm("viewReports")){
+  if(!hasPerm("manageFinancials")){
     showToast(t("Uma haysatid ogolaansho falkan.","You don't have permission for this action."));
     return;
   }
@@ -5270,7 +5301,7 @@ function exportBatchInvoiceAllPdf(tiers, monthKey){
 }
 
 function openBalanceSheetReportModal(){
-  if(!hasPerm("viewReports")){
+  if(!hasPerm("manageFinancials")){
     showToast(t("Uma haysatid ogolaansho falkan.","You don't have permission for this action."));
     return;
   }
@@ -5636,7 +5667,7 @@ function exportBadDebtReportPdf(rows, grand){
 }
 
 function renderPayables(){
-  const canManage = hasPerm("collectPayment");
+  const canManage = hasPerm("manageFinancials");
   document.getElementById("btnAddPayable").style.display = canManage ? "" : "none";
   const sorted = [...db.payables].sort((a,b)=>{
     const aSettled = payableIsSettled(a), bSettled = payableIsSettled(b);
@@ -5751,7 +5782,7 @@ function refreshFinancialViews(){
 }
 
 function openAddPayableModal(){
-  if(!hasPerm("collectPayment")){
+  if(!hasPerm("manageFinancials")){
     showToast(t("Uma haysatid ogolaansho falkan.","You don't have permission for this action."));
     return;
   }
@@ -5827,6 +5858,10 @@ function renderAddPayableModal(){
 // impact — with an optional auto-created reimbursement payable if that
 // person expects to be paid back).
 function openPayBillModal(payId){
+  if(!hasPerm("manageFinancials")){
+    showToast(t("Uma haysatid ogolaansho falkan.","You don't have permission for this action."));
+    return;
+  }
   const p = db.payables.find(x=>x.id===payId);
   if(!p) return;
   let payType = "bank";
@@ -5967,7 +6002,7 @@ function confirmUndoReceivablePayment(r, p, onDone){
 }
 
 function renderReceivables(){
-  const canManage = hasPerm("collectPayment");
+  const canManage = hasPerm("manageFinancials");
   document.getElementById("btnAddReceivable").style.display = canManage ? "" : "none";
 
   const byMember = {};
@@ -6210,7 +6245,7 @@ function exportMemberLoanReportPdf(memberName, rows, totals){
 }
 
 function openAddReceivableModal(){
-  if(!hasPerm("collectPayment")){
+  if(!hasPerm("manageFinancials")){
     showToast(t("Uma haysatid ogolaansho falkan.","You don't have permission for this action."));
     return;
   }
@@ -6354,7 +6389,7 @@ function openReceiveModal(recId){
 let lrState = {};
 
 function openLoanReceiptModal(){
-  if(!hasPerm("collectPayment")){
+  if(!hasPerm("manageFinancials")){
     showToast(t("Uma haysatid ogolaansho falkan.","You don't have permission for this action."));
     return;
   }
@@ -6433,7 +6468,7 @@ function renderLoanReceiptModal(){
 let glState = {};
 
 function openGiveLoanModal(){
-  if(!hasPerm("collectPayment")){
+  if(!hasPerm("manageFinancials")){
     showToast(t("Uma haysatid ogolaansho falkan.","You don't have permission for this action."));
     return;
   }

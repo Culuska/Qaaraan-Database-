@@ -45,8 +45,21 @@ CREATE TABLE IF NOT EXISTS users (
   username TEXT UNIQUE NOT NULL,
   password TEXT NOT NULL,
   role TEXT DEFAULT 'staff',
-  permissions JSONB DEFAULT '{}'
+  permissions JSONB DEFAULT '{}',
+  phone TEXT,
+  email TEXT,
+  failed_attempts INT DEFAULT 0,
+  locked_at TEXT
 );
+-- phone/email: optional, used to automatically WhatsApp (via a tap-to-
+-- send wa.me link) and/or email a person their new password when an
+-- admin resets it. failed_attempts/locked_at: previously tracked only on
+-- the in-memory app state and never actually saved here, so a lockout
+-- silently reset on the next page load.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS failed_attempts INT DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS locked_at TEXT;
 
 CREATE TABLE IF NOT EXISTS accounts (
   id TEXT PRIMARY KEY,

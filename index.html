@@ -1827,12 +1827,12 @@ async function saveDb(){
   }
 }
 
-// Best-effort admin email notification via /api/notify (Resend). Silently
-// no-ops if RESEND_API_KEY isn't configured server-side or the request
-// fails — this must never block the calling action (login, reset request).
-async function notifyAdmin(subject, html, attachment){
+// Best-effort email via /api/notify (Resend). Silently no-ops if
+// RESEND_API_KEY isn't configured server-side, or `to` is blank, or the
+// request fails — must never block the calling action (login, reset
+// request, password change).
+async function sendEmail(to, subject, html, attachment){
   try{
-    const to = (db.settings && db.settings.adminEmail) || "";
     if(!to) return;
     await fetch("/api/notify", {
       method: "POST",
@@ -1841,13 +1841,20 @@ async function notifyAdmin(subject, html, attachment){
     });
   }catch(e){ /* best-effort */ }
 }
+function notifyAdmin(subject, html, attachment){
+  return sendEmail((db.settings && db.settings.adminEmail) || "", subject, html, attachment);
+}
 
-// wa.me deep link to the admin's WhatsApp number — opens with the message
-// prefilled; the admin still has to tap send themselves (no server-side
-// WhatsApp API is configured).
+// wa.me deep link to an arbitrary WhatsApp number — opens with the
+// message prefilled; whoever clicks it still has to tap send themselves
+// (no server-side WhatsApp Business API is configured — that's a paid,
+// separate integration this app doesn't set up on its own).
+function waLink(phone, message){
+  const digits = (phone || "").replace(/[^\d]/g,"");
+  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+}
 function waLinkForAdmin(message){
-  const phone = ((db.settings && db.settings.adminPhone) || "").replace(/[^\d]/g,"");
-  return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
+  return waLink((db.settings && db.settings.adminPhone) || "", message);
 }
 
 function syncAccruals(){
@@ -7219,9 +7226,12 @@ function openManageUsersModal(){
   const hasPendingReset = (u)=> db.passwordResetRequests.some(r=>r.username===u.username && r.status==="pending");
   const rows = db.users.map(u=>`
     <div class="userlist-row">
-      <span>${u.username} <span class="role-badge ${u.role}">${u.role}</span>${u.username===currentUser?` <span class="muted">(${t('adiga','you')})</span>`:''}${isLocked(u)?` <span class="status-tag locked">${t('la xiray','locked')}</span>`:''}${hasPendingReset(u)?` <span class="status-tag pending">${t('codsi password','password requested')}</span>`:''}</span>
+      <span>${u.username} <span class="role-badge ${u.role}">${u.role}</span>${u.username===currentUser?` <span class="muted">(${t('adiga','you')})</span>`:''}${isLocked(u)?` <span class="status-tag locked">${t('la xiray','locked')}</span>`:''}${hasPendingReset(u)?` <span class="status-tag pending">${t('codsi password','password requested')}</span>`:''}
+        <span class="muted" style="display:block;font-size:11px;">${u.phone||u.email?`${u.phone?('📱 '+u.phone):''}${u.phone&&u.email?' · ':''}${u.email?('✉️ '+u.email):''}`:t('Lambar/email lama gelin — qofkan si gacanta ah loogu sheegi doonaa','No phone/email on file — this person will need to be told manually')}</span>
+      </span>
       <span style="display:flex;gap:6px;">
         ${isLocked(u) ? `<button class="ghost-warn" data-unlock-uid="${u.id}">${t("Fur","Unlock")}</button>` : ''}
+        <button data-editcontact-uid="${u.id}" style="font-size:12px;">${t("Lambar/Email","Phone/Email")}</button>
         <button data-resetpw-uid="${u.id}">${t("Beddel Password","Reset Password")}</button>
         <button class="ghost-danger" data-uid="${u.id}" ${db.users.length<=1?'disabled':''}>${t("Tirtir","Delete")}</button>
       </span>
@@ -7233,6 +7243,9 @@ function openManageUsersModal(){
     <h3>${t("Ku dar user cusub","Add new user")}</h3>
     <div class="frow"><label>Username</label><input type="text" id="nuUser"></div>
     <div class="frow"><label>Password</label><input type="password" id="nuPass"></div>
+    <div class="frow"><label>${t("Lambarka WhatsApp (ikhtiyaari)","WhatsApp number (optional)")}</label><input type="text" id="nuPhone" placeholder="2526XXXXXXXX"></div>
+    <div class="frow"><label>${t("Email (ikhtiyaari)","Email (optional)")}</label><input type="email" id="nuEmail"></div>
+    <div class="muted" style="font-size:12px;margin:-8px 0 10px;">${t("Haddii la geliyo, marka password la beddelo waxaa si toos ah loogu diri doonaa link WhatsApp (adigu waa inaad taabato \"dir\") iyo email.","If filled in, changing this person's password will prepare a WhatsApp link (you still tap \"send\") and automatically email them, instead of only telling you to relay it yourself.")}</div>
     <div class="frow"><label>Role</label>
       <select id="nuRole">
         <option value="staff">${t("Staff (permissions gaar ah)","Staff (specific permissions)")}</option>
@@ -7254,12 +7267,14 @@ function openManageUsersModal(){
   document.getElementById("mConfirm").addEventListener("click", async ()=>{
     const u = document.getElementById("nuUser").value.trim();
     const p = document.getElementById("nuPass").value;
+    const phone = document.getElementById("nuPhone").value.trim();
+    const email = document.getElementById("nuEmail").value.trim();
     const role = document.getElementById("nuRole").value;
     if(!u || !p || p.length<4){ showToast(t("Username/password waa khalad (ugu yaraan 4 xaraf)","Username/password invalid (at least 4 characters)")); return; }
     if(db.users.some(x=>x.username===u)){ showToast(t("Username-kan horeba wuu jiraa","This username already exists")); return; }
     const permissions = {};
     PERM_KEYS.forEach(k=>{ permissions[k] = role==="admin" ? true : document.querySelector(`[data-perm="${k}"]`).checked; });
-    db.users.push({id:"u"+Date.now(), username:u, password:await hashPassword(p), role, permissions});
+    db.users.push({id:"u"+Date.now(), username:u, password:await hashPassword(p), role, permissions, phone, email});
     logActivity("Ku darid user cusub", `${u} (${role})`, "direct");
     await saveDb();
     showToast(t("User cusub waa la daray","New user was added"));
@@ -7306,6 +7321,35 @@ function openManageUsersModal(){
       if(u) openResetPasswordModal(u, true);
     });
   });
+  document.querySelectorAll("[data-editcontact-uid]").forEach(btn=>{
+    btn.addEventListener("click", ()=>{
+      const u = db.users.find(x=>x.id===btn.dataset.editcontactUid);
+      if(u) openEditUserContactModal(u);
+    });
+  });
+}
+
+function openEditUserContactModal(u){
+  openModal(`
+    <h3>${t("Lambar/Email","Phone/Email")} — ${u.username}</h3>
+    <p class="muted">${t("Waxaa loo isticmaalaa in si toos ah loogu diro WhatsApp/email marka password-kiisa la beddelo.","Used to automatically prepare a WhatsApp message and/or send an email when this person's password is reset.")}</p>
+    <div class="frow"><label>${t("Lambarka WhatsApp","WhatsApp number")}</label><input type="text" id="ecPhone" value="${u.phone||''}" placeholder="2526XXXXXXXX"></div>
+    <div class="frow"><label>Email</label><input type="email" id="ecEmail" value="${u.email||''}"></div>
+    <div class="actions">
+      <button id="mCancel">${t("Maya","Cancel")}</button>
+      <button class="primary" id="mConfirm">${t("Kaydi","Save")}</button>
+    </div>
+  `);
+  document.getElementById("mCancel").addEventListener("click", closeModal);
+  document.getElementById("mConfirm").addEventListener("click", async ()=>{
+    u.phone = document.getElementById("ecPhone").value.trim();
+    u.email = document.getElementById("ecEmail").value.trim();
+    logActivity("Wax ka beddel xog-xiriir (user)", `${u.username}`, "direct");
+    await saveDb();
+    closeModal();
+    showToast(t("Waa la kaydiyay","Saved"));
+    openManageUsersModal();
+  });
 }
 
 function openResetPasswordModal(u, returnToUsers){
@@ -7328,10 +7372,18 @@ function openResetPasswordModal(u, returnToUsers){
     if(req) req.status = "resolved";
     logActivity("Beddelka password (admin)", u.username, "direct");
     await saveDb();
+    const message = t(
+      `Qaaraan: Password-kaaga cusub ee "${u.username}" waa: ${newPass}`,
+      `Qaaraan: Your new password for "${u.username}" is: ${newPass}`
+    );
+    const emailHtml = `<p>${message.replace(/\n/g,"<br>")}</p>`;
+    if(u.email) sendEmail(u.email, t("Qaaraan: Password cusub","Qaaraan: New password"), emailHtml);
     openModal(`
       <h3>${t("Password waa la beddelay","Password reset")}</h3>
       <p class="muted">${t("Password cusub ee","New password for")} ${u.username}: <b>${newPass}</b></p>
-      <p class="muted">${t("U sheeg qofkan password-kan (WhatsApp, taleefan, iwm) — halkan lagama diro si toos ah.","Tell this person their new password yourself (WhatsApp, phone call, etc.) — it isn't sent automatically.")}</p>
+      ${u.phone ? `<p class="muted">${t("Taabo si aad WhatsApp ugu dirto qofkan — waa inaad taabataa \"dir\" si rasmi ah loogu diro.","Tap to prepare a WhatsApp message to this person — you still need to tap \"send\" to actually deliver it.")}</p><a href="${waLink(u.phone, message)}" target="_blank" rel="noopener" class="primary" style="display:inline-block;padding:8px 14px;border-radius:6px;text-decoration:none;">${t("Dir WhatsApp","Send WhatsApp")}</a>` : ''}
+      ${u.email ? `<p class="muted">✉️ ${t("Email ayaa si toos ah loogu diray","Email was sent automatically")}: ${u.email}</p>` : ''}
+      ${(!u.phone && !u.email) ? `<p class="muted">${t("Uma hayso lambar/email oo diiwaan gashan — u sheeg qofkan password-kan adigu (WhatsApp, taleefan, iwm).","No phone/email on file — tell this person their new password yourself (WhatsApp, phone call, etc.).")}</p>` : ''}
       <div class="actions"><button class="primary" id="mDone">${t("Xir","Close")}</button></div>
     `);
     document.getElementById("mDone").addEventListener("click", ()=>{

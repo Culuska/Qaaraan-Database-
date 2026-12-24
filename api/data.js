@@ -68,8 +68,24 @@ async function ensureSchema(client) {
     username TEXT UNIQUE NOT NULL,
     password TEXT NOT NULL,
     role TEXT DEFAULT 'staff',
-    permissions JSONB DEFAULT '{}'
+    permissions JSONB DEFAULT '{}',
+    phone TEXT,
+    email TEXT,
+    failed_attempts INT DEFAULT 0,
+    locked_at TEXT
   )`);
+  // ADD COLUMN IF NOT EXISTS too — this table already exists in production
+  // without these columns (same reasoning as disbursements.payable_id
+  // above). failed_attempts/locked_at were previously tracked only on the
+  // in-memory db object and never actually saved here, so an account
+  // lockout silently reset itself on the next page load; phone/email are
+  // new, used to automatically WhatsApp/email a person their new password
+  // when an admin resets it, instead of only telling the admin to relay
+  // it manually.
+  await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT`);
+  await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT`);
+  await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS failed_attempts INT DEFAULT 0`);
+  await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS locked_at TEXT`);
   await client.query(`CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -223,6 +239,7 @@ async function loadState(client) {
     })),
     users: users.rows.map(u => ({
       id: u.id, username: u.username, password: u.password, role: u.role, permissions: u.permissions || {},
+      phone: u.phone, email: u.email, failedAttempts: Number(u.failed_attempts) || 0, lockedAt: u.locked_at,
     })),
     accounts: accounts.rows.map(a => ({ id: a.id, name: a.name, openingBalance: Number(a.opening_balance) })),
     payables: payables.rows.map(p => ({
@@ -338,8 +355,8 @@ async function saveState(client, state, expectedVersion) {
     );
     await batchInsert(
       client, 'users',
-      ['id', 'username', 'password', 'role', 'permissions'],
-      (state.users || []).map(u => [u.id, u.username, u.password, u.role || 'staff', JSON.stringify(u.permissions || {})])
+      ['id', 'username', 'password', 'role', 'permissions', 'phone', 'email', 'failed_attempts', 'locked_at'],
+      (state.users || []).map(u => [u.id, u.username, u.password, u.role || 'staff', JSON.stringify(u.permissions || {}), u.phone || null, u.email || null, u.failedAttempts || 0, u.lockedAt || null])
     );
     await batchInsert(
       client, 'accounts',

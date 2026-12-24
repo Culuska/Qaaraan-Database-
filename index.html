@@ -7494,6 +7494,14 @@ function openChangeMyPasswordModal(){
     saveSession(currentUserObj.username, currentUserObj.sessionVersion);
     logActivity("Beddelka password (qofkiisa)", currentUserObj.username, "direct");
     await saveDb();
+    // Let the admin know whenever a non-admin (staff) account changes its
+    // own password — best-effort email, never blocks the save/UI above.
+    if(currentUserObj.role !== "admin"){
+      notifyAdmin(
+        `Halane Insurance: Staff password changed — ${currentUserObj.username}`,
+        `<p>Staff account "<b>${currentUserObj.username}</b>" just changed their own password.<br>Account-ka shaqaalaha "<b>${currentUserObj.username}</b>" ayaa isbeddelay password-kooda.</p><p>${new Date().toLocaleString()}</p>`
+      );
+    }
     closeModal();
     showToast(t("Password-kaaga waa la beddelay","Your password was changed"));
   });

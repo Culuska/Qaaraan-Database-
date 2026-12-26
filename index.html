@@ -82,6 +82,30 @@
     #dashboardView{margin:-14px -12px 18px;padding:16px 12px 24px;}
   }
   .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:18px;}
+  /* Richer dashboard KPI cards (icon + left accent bar) — scoped to
+     #summaryCards so the plain .card look used elsewhere (Financials,
+     Community Expenses summaries) is untouched. */
+  #summaryCards .kpi-card{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--line-strong);border-radius:12px;padding:12px 14px;box-shadow:0 2px 8px -4px rgba(38,37,31,.1);transition:transform .15s ease, box-shadow .15s ease;}
+  #summaryCards .kpi-card:hover{transform:translateY(-2px);box-shadow:0 8px 20px -8px rgba(38,37,31,.18);}
+  #summaryCards .kpi-top{display:flex;align-items:center;gap:9px;margin-bottom:8px;}
+  #summaryCards .kpi-icon{width:30px;height:30px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:15px;flex-shrink:0;}
+  #summaryCards .kpi-lbl{font-size:12px;color:var(--ink-2);}
+  #summaryCards .kpi-val{font-size:19px;font-weight:700;}
+  .qlinks{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px;}
+  .qlinks a{display:flex;align-items:center;gap:7px;padding:8px 12px;border-radius:10px;background:var(--card);border:1px solid var(--line);box-shadow:0 2px 8px -4px rgba(38,37,31,.1);color:var(--ink);font-size:12.5px;font-weight:600;text-decoration:none;}
+  .qlinks a:hover{background:#F4F2EC;}
+  .dash-charts{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:18px;}
+  .chart-card{flex:1 1 320px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;box-sizing:border-box;margin-bottom:18px;}
+  .chart-card h3{font-size:13.5px;font-weight:700;margin:0 0 2px;}
+  .chart-card .sub2{font-size:11px;color:var(--ink-3);margin-bottom:14px;}
+  .donut-legend{display:flex;align-items:center;gap:8px;font-size:13px;}
+  .donut-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0;}
+  .bal-bar-track{height:9px;border-radius:5px;background:var(--bg);overflow:hidden;}
+  .bal-bar-fill{height:100%;border-radius:5px;}
+  .activity-feed-row{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:12.5px;}
+  .activity-feed-row:last-child{border-bottom:none;}
+  .activity-feed-row .afr-icon{width:28px;height:28px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:13px;flex-shrink:0;}
+  .activity-feed-row .afr-time{color:var(--ink-3);font-size:11.5px;white-space:nowrap;}
   .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px;}
   .card .lbl{font-size:12px;color:var(--ink-2);margin-bottom:4px;}
   .card .val{font-size:20px;font-weight:600;}
@@ -453,8 +477,12 @@
     <div class="page-head">
       <h1 data-t-en="Dashboard">Guddoon</h1>
       <div class="page-sub" data-t-en="Opening balance: 30 June 2026 • Dues period: July–December 2026">Balance bilowga ah: 30 June 2026 &nbsp;•&nbsp; Qoondooyinka billaha: July–December 2026</div>
+      <div class="page-head-actions" id="dashboardQuickActions"></div>
     </div>
     <div class="cards" id="summaryCards"></div>
+    <div id="dashboardQuickLinks" class="qlinks"></div>
+    <div id="dashboardCharts" class="dash-charts"></div>
+    <div id="dashboardActivity"></div>
   </div>
 
   <div id="membersView" style="display:none;">
@@ -772,6 +800,16 @@ function money(n){
   return (n<0? "-$"+s : "$"+s);
 }
 function todayStr(){ return new Date().toISOString().slice(0,10); }
+function timeAgo(ts){
+  const mins = Math.floor((Date.now() - new Date(ts).getTime()) / 60000);
+  if(mins < 1) return t("Hadda","Just now");
+  if(mins < 60) return t(`${mins} daqiiqo kahor`,`${mins} min ago`);
+  const hours = Math.floor(mins/60);
+  if(hours < 24) return t(`${hours} saac kahor`,`${hours}h ago`);
+  const days = Math.floor(hours/24);
+  if(days < 7) return t(`${days} maalmood kahor`,`${days}d ago`);
+  return new Date(ts).toLocaleDateString();
+}
 function currentMonthKey(){ const d=new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0"); }
 function monthsDueSoFar(){ const cur=currentMonthKey(); return MONTHS_2026.filter(m=>m<=cur); }
 function newTxId(){ return "t"+Date.now()+"_"+(txCounter++); }
@@ -1980,10 +2018,31 @@ function playPip(){
   }catch(e){}
 }
 
+// One KPI card: icon + left accent bar, reusing the app's existing
+// pos/neg/warn color tokens (never new ones) so it stays visually
+// consistent with the rest of the app.
+function kpiCardHtml(icon, color, bgColor, label, valueHtml){
+  return `<div class="kpi-card" style="border-left-color:${color};">
+    <div class="kpi-top">
+      <span class="kpi-icon" style="background:${bgColor};color:${color};"><i class="ti ${icon}"></i></span>
+      <span class="kpi-lbl">${label}</span>
+    </div>
+    <div class="kpi-val" style="color:${color};">${valueHtml}</div>
+  </div>`;
+}
+
 function renderSummary(){
+  // Quick actions (Record Payment / Add Expense / Reports) are useful to
+  // any staff who can do at least one of them, independent of viewReports
+  // — so they're rendered before that gate, not inside it.
+  renderDashboardQuickActions();
+
   const el = document.getElementById("summaryCards");
   if(!hasPerm("viewReports")){
     el.innerHTML = "";
+    document.getElementById("dashboardQuickLinks").innerHTML = "";
+    document.getElementById("dashboardCharts").innerHTML = "";
+    document.getElementById("dashboardActivity").innerHTML = "";
     return;
   }
   const active = db.members.filter(m=>m.status==="active");
@@ -1998,15 +2057,19 @@ function renderSummary(){
   const salaamBal = salaamAcct ? accountBalance(salaamAcct) : 0;
   const lockedUsers = db.users.filter(u=>u.lockedAt && (Date.now()-new Date(u.lockedAt).getTime())/60000 < LOCKOUT_MINUTES);
   const pendingResets = db.passwordResetRequests.filter(r=>r.status==="pending");
+  const posC = "var(--accent-ink)", posBg = "var(--accent-bg)";
+  const negC = "var(--danger-ink)", negBg = "var(--danger-bg)";
+  const neutC = "var(--ink-3)", neutBg = "var(--bg)";
+  const warnC = "var(--warn)", warnBg = "var(--warn-bg)";
   el.innerHTML = `
-    <div class="card"><div class="lbl">${t("Balance-ka Salaam Bank","Salaam Bank balance")}</div><div class="val ${salaamBal>=0?'pos':'neg'}">${money(salaamBal)}</div></div>
-    <div class="card"><div class="lbl">${t("Wadarta balance-ka hadda","Total current balance")}</div><div class="val ${totalBal>=0?'pos':'neg'}">${money(totalBal)}</div></div>
-    <div class="card"><div class="lbl">${t("Balance-ka xubnaha active","Active members balance")}</div><div class="val ${activeBal>=0?'pos':'neg'}">${money(activeBal)}</div></div>
-    <div class="card"><div class="lbl">${t("Balance-ka xubnaha inactive","Inactive members balance")}</div><div class="val ${inactiveBal>=0?'pos':'neg'}">${money(inactiveBal)}</div></div>
-    <div class="card"><div class="lbl">${t("Xubnaha (active)","Members (active)")}</div><div class="val">${active.length} / ${db.members.length}</div></div>
-    <div class="card"><div class="lbl">${t("Xubno lacag laga rabo","Members owing")}</div><div class="val">${owingCount}</div></div>
-    <div class="card"><div class="lbl">${t("Lacagta la ururiyay","Total collected")}</div><div class="val pos">${money(totalCollected)}</div></div>
-    <div class="card"><div class="lbl">${t("Wadarta kharashka","Total expenses")}</div><div class="val neg">${money(totalDisb)}</div></div>
+    ${kpiCardHtml("ti-building-bank", salaamBal>=0?posC:negC, salaamBal>=0?posBg:negBg, t("Balance-ka Salaam Bank","Salaam Bank balance"), money(salaamBal))}
+    ${kpiCardHtml("ti-report-money", totalBal>=0?posC:negC, totalBal>=0?posBg:negBg, t("Wadarta balance-ka hadda","Total current balance"), money(totalBal))}
+    ${kpiCardHtml("ti-users", activeBal>=0?posC:negC, activeBal>=0?posBg:negBg, t("Balance-ka xubnaha active","Active members balance"), money(activeBal))}
+    ${kpiCardHtml("ti-user-x", inactiveBal===0?neutC:(inactiveBal>=0?posC:negC), inactiveBal===0?neutBg:(inactiveBal>=0?posBg:negBg), t("Balance-ka xubnaha inactive","Inactive members balance"), money(inactiveBal))}
+    ${kpiCardHtml("ti-users-group", posC, posBg, t("Xubnaha (active)","Members (active)"), `${active.length} <span style="font-size:13px;font-weight:600;color:var(--ink-3);">/ ${db.members.length}</span>`)}
+    ${kpiCardHtml("ti-file-x", owingCount>0?warnC:neutC, owingCount>0?warnBg:neutBg, t("Xubno lacag laga rabo","Members owing"), owingCount)}
+    ${kpiCardHtml("ti-cash", posC, posBg, t("Lacagta la ururiyay","Total collected"), money(totalCollected))}
+    ${kpiCardHtml("ti-receipt", negC, negBg, t("Wadarta kharashka","Total expenses"), money(totalDisb))}
     ${isAdmin() && db.pendingActions.filter(p=>p.status==="pending").length ? `<div class="card"><div class="lbl">${t("Codsi sugaya","Pending requests")}</div><div class="val" style="color:var(--warn)">${db.pendingActions.filter(p=>p.status==="pending").length}</div></div>` : ''}
     ${isAdmin() && lockedUsers.length ? `<div class="card" style="border-color:var(--danger-ink);"><div class="lbl" style="color:var(--danger-ink);">${t("Digniin: Account la xiray","Security alert: locked account")}</div><div class="val" style="color:var(--danger-ink);">${lockedUsers.map(u=>u.username).join(", ")}</div><a href="${waLinkForAdmin(`Qaaraan alert: locked account(s) — ${lockedUsers.map(u=>u.username).join(", ")}`)}" target="_blank" rel="noopener" style="font-size:12px;">${t("Dir WhatsApp","Send WhatsApp")}</a></div>` : ''}
     ${isAdmin() && pendingResets.length ? `<div class="card" style="border-color:var(--warn);">
@@ -2026,6 +2089,112 @@ function renderSummary(){
       if(u) openResetPasswordModal(u);
     });
   });
+
+  renderDashboardQuickLinks();
+  renderDashboardCharts(active, inactive, activeBal, inactiveBal);
+  renderDashboardActivity();
+}
+
+function renderDashboardQuickActions(){
+  const el = document.getElementById("dashboardQuickActions");
+  if(!el) return;
+  const items = [];
+  if(hasPerm("collectPayment")) items.push({id:"receipt", label:t("Diiwaan Lacag-bixin","Record Payment"), icon:"ti-plus", primary:true, action:openQuickReceiptModal});
+  if(hasPerm("manageFinancials")) items.push({id:"expense", label:t("Ku dar Kharash","Add Expense"), icon:"ti-file-invoice", action:()=>openNewJournalEntryModal("expense")});
+  if(hasPerm("viewReports")) items.push({id:"reports", label:t("Warbixino","Reports"), icon:"ti-chart-line", action:openReportsModal});
+  el.innerHTML = items.map(it=>`<button type="button" data-qa="${it.id}" class="${it.primary?'primary':''}"><i class="ti ${it.icon}"></i> <span>${it.label}</span></button>`).join("");
+  el.querySelectorAll("[data-qa]").forEach(btn=>{
+    const it = items.find(x=>x.id===btn.dataset.qa);
+    if(it) btn.addEventListener("click", it.action);
+  });
+}
+
+function renderDashboardQuickLinks(){
+  const el = document.getElementById("dashboardQuickLinks");
+  if(!el) return;
+  const items = [];
+  if(isAdmin()){
+    const pendingCount = db.pendingActions.filter(p=>p.status==="pending").length;
+    items.push({id:"pending", label:t("Ogolaansho La Sugayo","Pending Approvals")+(pendingCount?` (${pendingCount})`:""), icon:"ti-clock-check", action:()=>switchTab("pending")});
+  }
+  if(hasPerm("viewReports")) items.push({id:"baddebtreport", label:t("Warbixinta Deynta Xun","Bad Debt Report"), icon:"ti-file-x", action:openBadDebtReport});
+  if(hasPerm("manageFinancials")) items.push({id:"acctreport", label:t("Faahfaahinta Balance-ka Accounts","Account Balance Details"), icon:"ti-building-bank", action:openAccountBalanceReportModal});
+  if(isAdmin()) items.push({id:"activity", label:t("Diiwaanka Dhaqdhaqaaqa","Activity Log"), icon:"ti-history", action:()=>switchTab("activity")});
+  el.innerHTML = items.map(it=>`<a href="#" data-ql="${it.id}"><i class="ti ${it.icon}"></i> <span>${it.label}</span></a>`).join("");
+  el.querySelectorAll("[data-ql]").forEach(a=>{
+    const it = items.find(x=>x.id===a.dataset.ql);
+    if(it) a.addEventListener("click", (e)=>{ e.preventDefault(); it.action(); });
+  });
+}
+
+function renderDashboardCharts(active, inactive, activeBal, inactiveBal){
+  const el = document.getElementById("dashboardCharts");
+  if(!el) return;
+  const total = active.length + inactive.length;
+  const activePct = total ? (active.length/total*100) : 0;
+  const deg = (activePct/100*360).toFixed(1);
+  const balMax = Math.max(Math.abs(activeBal), Math.abs(inactiveBal), 1);
+  const activeBarPct = Math.min(100, Math.abs(activeBal)/balMax*100);
+  const inactiveBarPct = Math.min(100, Math.abs(inactiveBal)/balMax*100);
+  el.innerHTML = `
+    <div class="chart-card">
+      <h3>${t("Xaaladda Xubnaha","Member Status")}</h3>
+      <div class="sub2">${t("Active iyo inactive","Active vs inactive")}</div>
+      <div style="display:flex;align-items:center;gap:20px;flex-wrap:wrap;">
+        <div style="width:110px;height:110px;border-radius:50%;background:conic-gradient(var(--accent-ink) 0deg ${deg}deg, var(--ink-3) ${deg}deg 360deg);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+          <div style="width:74px;height:74px;border-radius:50%;background:var(--card);display:flex;flex-direction:column;align-items:center;justify-content:center;">
+            <div style="font-size:17px;font-weight:700;">${total}</div>
+            <div style="font-size:9px;color:var(--ink-3);">${t("Xubnood","members")}</div>
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <div class="donut-legend"><span class="donut-dot" style="background:var(--accent-ink);"></span>${t("Active","Active")} — <b>${active.length}</b> (${Math.round(activePct)}%)</div>
+          <div class="donut-legend"><span class="donut-dot" style="background:var(--ink-3);"></span>${t("Inactive","Inactive")} — <b>${inactive.length}</b> (${Math.round(100-activePct)}%)</div>
+        </div>
+      </div>
+    </div>
+    <div class="chart-card">
+      <h3>${t("Balance-ka Xubnaha","Member Balance")}</h3>
+      <div class="sub2">${t("Balance-ka sida xaaladda","Balance by status")}</div>
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div>
+          <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;"><span>${t("Active","Active")}</span><b style="color:var(--accent-ink);">${money(activeBal)}</b></div>
+          <div class="bal-bar-track"><div class="bal-bar-fill" style="width:${activeBarPct}%;background:var(--accent-ink);"></div></div>
+        </div>
+        <div>
+          <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;"><span>${t("Inactive","Inactive")}</span><b style="color:var(--ink-3);">${money(inactiveBal)}</b></div>
+          <div class="bal-bar-track"><div class="bal-bar-fill" style="width:${inactiveBarPct}%;background:var(--ink-3);"></div></div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderDashboardActivity(){
+  const el = document.getElementById("dashboardActivity");
+  if(!el) return;
+  // Mirrors the admin-only Activity Log tab's own access — a dashboard
+  // preview shouldn't reveal more than the real tab allows.
+  if(!isAdmin() || !db.activityLog.length){ el.innerHTML = ""; return; }
+  const recent = db.activityLog.slice(0, 5);
+  const iconFor = (status) => status==="pending" ? {icon:"ti-clock", bg:"var(--warn-bg)", col:"var(--warn)"}
+    : (status==="rejected"||status==="locked") ? {icon:"ti-alert-triangle", bg:"var(--danger-bg)", col:"var(--danger-ink)"}
+    : {icon:"ti-check", bg:"var(--accent-bg)", col:"var(--accent-ink)"};
+  el.innerHTML = `
+    <div class="chart-card">
+      <h3>${t("Dhaqdhaqaaqa Dambe","Recent Activity")}</h3>
+      <div class="sub2">${t("5-ta ugu dambeysay","Last 5")}</div>
+      ${recent.map(a=>{
+        const ic = iconFor(a.status);
+        return `<div class="activity-feed-row">
+          <span class="afr-icon" style="background:${ic.bg};color:${ic.col};"><i class="ti ${ic.icon}"></i></span>
+          <span style="flex:1;">${a.action}${a.actor?(' — '+a.actor):''}</span>
+          <span class="status-tag ${a.status}">${a.status}</span>
+          <span class="afr-time">${timeAgo(a.ts)}</span>
+        </div>`;
+      }).join("")}
+    </div>
+  `;
 }
 
 function memberRowHtml(m, idx, groupName){

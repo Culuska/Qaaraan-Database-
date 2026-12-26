@@ -4726,6 +4726,7 @@ function buildNavGroups(){
     reportTabs.push({id:"membersreport-action", label:t("Warbixinta Xubnaha","Members Report"), icon:"ti-file-report", action:"membersreport"});
     reportTabs.push({id:"baddebtreport-action", label:t("Warbixinta Deynta Xun","Bad Debt Report"), icon:"ti-file-x", action:"baddebtreport"});
     reportTabs.push({id:"batchinvoice-action", label:t("Invoice Wadajir ah","Batch Invoicing"), icon:"ti-files", action:"batchinvoice"});
+    reportTabs.push({id:"groupcompliance-action", label:t("Qoondada Bille — Kooxaha","Group Monthly Contributions"), icon:"ti-users-group", action:"groupcompliance"});
   }
   if(hasPerm("manageFinancials")){
     reportTabs.push({id:"acctreport-action", label:t("Faahfaahinta Balance-ka Accounts","Account Balance Details"), icon:"ti-building-bank", action:"acctreport"});
@@ -4788,6 +4789,7 @@ function wireNavButtons(container, afterClick){
   wire("acctreport", openAccountBalanceReportModal);
   wire("balancesheet", openBalanceSheetReportModal);
   wire("baddebtreport", openBadDebtReport);
+  wire("groupcompliance", openGroupComplianceReportModal);
   wire("batchinvoice", openBatchInvoicingModal);
   wire("forecast", ()=>openForecastModal());
   wire("users", openManageUsersModal);
@@ -5771,6 +5773,102 @@ function historicalBadDebtTotal(){
 // write-offs are tied to a member id that no longer exists in db.members
 // (merged/removed since); those still show up, labeled accordingly,
 // rather than silently dropped — the dashboard total already counts them.
+// Per-group monthly-contribution compliance: rolls up the same per-member
+// monthsComparison() math already used on the member detail card ($10 paid
+// on a $10 due = 1 month covered, $20 paid = 2 months, whether that's
+// catching up on a past month or paying ahead) to a group total, plus how
+// many of the group's members have a payment dated in the current month.
+function groupComplianceRows(){
+  const mk = currentMonthKey();
+  const membersByName = Object.fromEntries(db.members.map(m=>[m.name,m]));
+  const rows = db.groups.map(g=>{
+    const allMembers = g.memberNames.map(name=>membersByName[name]).filter(Boolean);
+    const members = allMembers.filter(m=>m.monthlyDue>0);
+    let expectedTotal = 0, paidTotal = 0;
+    const memberRows = [];
+    for(const m of members){
+      const mc = monthsComparison(m);
+      if(!mc) continue;
+      expectedTotal += mc.monthsTotal * m.monthlyDue;
+      paidTotal += mc.totalSettled;
+      const pct = mc.monthsTotal>0 ? Math.min(100,Math.max(0,Math.round(mc.monthsPaid/mc.monthsTotal*100))) : 100;
+      memberRows.push({name:m.name, monthsPaid:Math.round(mc.monthsPaid*10)/10, monthsTotal:Math.round(mc.monthsTotal*10)/10, pct});
+    }
+    memberRows.sort((a,b)=>a.pct-b.pct);
+    const eligibleThisMonth = allMembers.filter(m=>m.status==="active" && m.monthlyDue>0);
+    const paidIds = new Set();
+    for(const m of allMembers) for(const tx of m.transactions) if(tx.type==="payment" && tx.date.slice(0,7)===mk) paidIds.add(m.id);
+    const paidThisMonth = eligibleThisMonth.filter(m=>paidIds.has(m.id)).length;
+    const pct = expectedTotal>0 ? Math.min(100,Math.max(0,Math.round(paidTotal/expectedTotal*100))) : 100;
+    return {group:g.group, memberRows, pct, eligibleThisMonth:eligibleThisMonth.length, paidThisMonth};
+  });
+  rows.sort((a,b)=>a.pct-b.pct);
+  return rows;
+}
+function complianceColor(pct){ return pct>=80 ? "var(--accent-ink)" : (pct>=60 ? "var(--warn)" : "var(--danger-ink)"); }
+
+function openGroupComplianceReportModal(){
+  if(!hasPerm("viewReports")){
+    showToast(t("Uma haysatid ogolaansho falkan.","You don't have permission for this action."));
+    return;
+  }
+  const rows = groupComplianceRows();
+  const mk = currentMonthKey();
+  openModal(`
+    <div class="bs-title">
+      <div class="co">HALANE INSURANCE</div>
+      <div class="doc">${t("Qoondada Bille — Kooxaha","Group Monthly Contributions")}</div>
+      <div class="asof">${rows.length} ${t("koox","groups")} · ${t("Taariikhda warbixinta","Report date")}: ${todayStr()}</div>
+    </div>
+    <div class="muted" style="font-size:11.5px;margin-bottom:10px;">${t("Tilmaame: haddii qoondadu tahay $10 oo la bixiyay $10, 1 bil ayaa la bixiyay; $20 la bixiyay = 2 bilood (bil hore oo la gaadhsiiyay ama bil soo socota oo la bixiyay). Riix koox si aad u aragto xubnaheeda.","Example: dues $10/month, paid $10 total = 1 month covered; paid $20 = 2 months covered (catching up or paying ahead). Click a group to see its members.")}</div>
+    <div style="display:flex;flex-direction:column;gap:10px;">
+      ${rows.map((r,i)=>`
+        <div>
+          <div class="grp-compliance-row" data-grp="${i}" style="cursor:pointer;padding:6px;margin:-6px;border-radius:8px;">
+            <div style="display:flex;justify-content:space-between;align-items:baseline;font-size:12.5px;">
+              <span><b>${r.group}</b> <span class="muted">(${r.memberRows.length} ${t("xubnood","members")})</span></span>
+              <b style="color:${complianceColor(r.pct)};">${r.pct}%</b>
+            </div>
+            <div style="height:10px;border-radius:5px;background:var(--bg);overflow:hidden;">
+              <div style="height:100%;border-radius:5px;width:${r.pct}%;background:${complianceColor(r.pct)};"></div>
+            </div>
+          </div>
+          <div data-grp-detail="${i}" style="display:none;margin-top:8px;padding:10px 12px;background:var(--bg);border:1px solid var(--line);border-radius:8px;flex-direction:column;gap:7px;">
+            ${r.memberRows.map(mem=>`
+              <div style="display:flex;align-items:center;gap:10px;font-size:12px;">
+                <span style="flex:1;min-width:0;">${mem.name}</span>
+                <span style="width:110px;flex-shrink:0;"><div style="height:6px;border-radius:3px;background:var(--line);overflow:hidden;"><div style="height:100%;width:${mem.pct}%;background:${complianceColor(mem.pct)};"></div></div></span>
+                <span style="width:100px;flex-shrink:0;text-align:right;color:var(--ink-2);">${mem.monthsPaid} / ${mem.monthsTotal} ${t("bil","mo")}</span>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      `).join("")}
+    </div>
+    <div style="display:flex;gap:14px;margin-top:14px;font-size:11px;color:var(--ink-2);">
+      <span>&#9679; <span style="color:var(--accent-ink);">${t("&ge; 80% la bixiyay","&ge; 80% paid")}</span></span>
+      <span>&#9679; <span style="color:var(--warn);">60&ndash;79%</span></span>
+      <span>&#9679; <span style="color:var(--danger-ink);">&lt; 60%</span></span>
+    </div>
+    <h3 style="margin:20px 0 2px;font-size:14px;">${t("Kooxaha — Kuwa Bixiyay Bishan","Groups — Paid This Month")}</h3>
+    <div class="muted" style="font-size:11px;margin-bottom:10px;">${MONTH_LABEL[mk]||mk}</div>
+    <table class="bs-table">
+      <tr class="bs-section"><td>${t("Kooxda","Group")}</td><td>${t("La rabo","Eligible")}</td><td>${t("Bixiyay","Paid")}</td><td class="amt">%</td></tr>
+      ${rows.map(r=>`<tr><td>${r.group}</td><td>${r.eligibleThisMonth}</td><td>${r.paidThisMonth}</td><td class="amt">${r.eligibleThisMonth>0?Math.round(r.paidThisMonth/r.eligibleThisMonth*100):0}%</td></tr>`).join("")}
+    </table>
+    <div class="actions" style="margin-top:16px;">
+      <button id="mCancel">${t("Xir","Close")}</button>
+    </div>
+  `, "bs-modal");
+  document.getElementById("mCancel").addEventListener("click", closeModal);
+  document.querySelectorAll(".grp-compliance-row[data-grp]").forEach(row=>{
+    row.addEventListener("click", ()=>{
+      const detail = document.querySelector(`[data-grp-detail="${row.dataset.grp}"]`);
+      if(detail) detail.style.display = detail.style.display==="none" ? "flex" : "none";
+    });
+  });
+}
+
 function badDebtReportRows(){
   const rows = [];
   const knownIds = new Set();

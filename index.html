@@ -65,6 +65,18 @@
     .main-content{padding:14px 12px 20px;max-width:100%;}
     .page-head h1{font-size:18px;}
   }
+  /* Dashboard uses the same soft sky-gradient background as the login
+     screen — bled out to cancel .main-content's own padding so it reads
+     as one continuous panel rather than a floating box, with the same
+     soft circle decoration. Other tabs are untouched. */
+  #dashboardView{position:relative;overflow:hidden;margin:-26px -30px 24px;padding:26px 30px 36px;background:linear-gradient(160deg,#EAF3FF 0%,#D7E9FF 55%,#EAF3FF 100%);}
+  #dashboardView::before,#dashboardView::after{content:"";position:absolute;border-radius:50%;background:rgba(255,255,255,.55);z-index:0;pointer-events:none;}
+  #dashboardView::before{width:280px;height:280px;top:-110px;right:-70px;}
+  #dashboardView::after{width:200px;height:200px;bottom:-90px;left:-60px;background:rgba(255,255,255,.3);}
+  #dashboardView > *{position:relative;z-index:1;}
+  @media (max-width:768px){
+    #dashboardView{margin:-14px -12px 18px;padding:16px 12px 24px;}
+  }
   .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:18px;}
   .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px;}
   .card .lbl{font-size:12px;color:var(--ink-2);margin-bottom:4px;}

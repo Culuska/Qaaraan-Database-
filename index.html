@@ -45,8 +45,12 @@
   .sidebar-group-label i{font-size:14px;}
   .sidebar-group-label:hover{background:#F4F2EC;color:var(--ink-2);}
   .sidebar-footer{margin-top:auto;border-top:1px solid var(--line);padding-top:12px;}
+  /* Match the footer's action buttons (Change Password / Log out) to the
+     same font-size as the nav items above them, instead of falling back
+     to the global button size — same standard, top to bottom. */
+  .sidebar-footer button{font-size:13.5px;}
   .sidebar-user{display:flex;align-items:center;justify-content:space-between;padding:2px 8px 10px;gap:8px;}
-  .sidebar-user .nm{font-size:13px;font-weight:600;}
+  .sidebar-user .nm{font-size:13.5px;font-weight:600;}
   .sidebar-user .rl{font-size:11px;color:var(--ink-2);}
   .sidebar-user .gear{border:none;background:none;color:var(--ink-2);cursor:pointer;padding:4px;flex-shrink:0;min-height:auto;}
   .sidebar-user .gear:hover{color:var(--ink);}
